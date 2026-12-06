@@ -31,12 +31,25 @@ def measure_intent(question: str) -> str:
     return question[:match.start()] if match else question
 
 
-def validate_output_contract(question: str, sql: str) -> str | None:
+def _normalize_dialect(dialect: str | None) -> str:
+    lowered = (dialect or "sqlite").strip().casefold()
+    if lowered in {"postgresql", "pg"}:
+        return "postgres"
+    return lowered or "sqlite"
+
+
+def validate_output_contract(
+    question: str,
+    sql: str,
+    *,
+    dialect: str = "sqlite",
+) -> str | None:
     required = output_contract(question)
     if not required:
         return None
+    read_dialect = _normalize_dialect(dialect)
     try:
-        statements = [item for item in sqlglot.parse(sql, read="sqlite") if item]
+        statements = [item for item in sqlglot.parse(sql, read=read_dialect) if item]
         root = statements[0] if len(statements) == 1 else None
         if not isinstance(root, exp.Select) or any(item.is_star for item in root.selects):
             raise ValueError("final projection is not an explicit SELECT")
