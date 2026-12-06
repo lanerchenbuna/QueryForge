@@ -39,6 +39,7 @@ class SQLReviewAgent(RoleAgent):
         parse_error: str | None = None
         tree: exp.Expression | None = None
 
+        dialect = getattr(database_tool, "dialect", "sqlite") or "sqlite"
         if not sql:
             findings.append(
                 {
@@ -49,9 +50,9 @@ class SQLReviewAgent(RoleAgent):
             )
         else:
             try:
-                tree = sqlglot.parse_one(sql, read="sqlite")
+                tree = sqlglot.parse_one(sql, read=dialect)
                 syntax_valid = True
-                formatted_sql = tree.sql(dialect="sqlite", pretty=True)
+                formatted_sql = tree.sql(dialect=dialect, pretty=True)
             except Exception as exc:  # sqlglot raises several parser errors
                 parse_error = str(exc)
                 findings.append(
@@ -90,10 +91,11 @@ class SQLReviewAgent(RoleAgent):
                 )
 
         if tree is not None:
-            findings.extend(self._static_findings(tree))
+            findings.extend(self._static_findings(tree, dialect=dialect))
             semantic_payload, semantic_findings = self._semantic_findings(
                 tree,
                 semantic_model,
+                dialect=dialect,
             )
             findings.extend(semantic_findings)
         else:
@@ -156,7 +158,9 @@ class SQLReviewAgent(RoleAgent):
         return cleaned.rstrip(";") + ";" if cleaned and not cleaned.endswith(";") else cleaned
 
     @staticmethod
-    def _static_findings(tree: exp.Expression) -> list[dict[str, str]]:
+    def _static_findings(
+        tree: exp.Expression, *, dialect: str = "sqlite"
+    ) -> list[dict[str, str]]:
         findings: list[dict[str, str]] = []
         if any(isinstance(select, exp.Star) for select in tree.find_all(exp.Star)):
             findings.append(
@@ -176,7 +180,7 @@ class SQLReviewAgent(RoleAgent):
                 }
             )
         if tree.find(exp.Where) is None and tree.find(exp.Limit) is None:
-            sql_text = tree.sql(dialect="sqlite").lower()
+            sql_text = tree.sql(dialect=dialect).lower()
             aggregate = any(
                 f"{function_name}(" in sql_text
                 for function_name in ("count", "sum", "avg", "min", "max")
@@ -195,6 +199,8 @@ class SQLReviewAgent(RoleAgent):
     def _semantic_findings(
         tree: exp.Expression,
         semantic_model: SemanticModelContext | None,
+        *,
+        dialect: str = "sqlite",
     ) -> tuple[dict[str, Any], list[dict[str, str]]]:
         """Validate explicitly referenced governed metric aliases when available."""
         if semantic_model is None or not semantic_model.model.metrics:
@@ -205,7 +211,7 @@ class SQLReviewAgent(RoleAgent):
                 },
                 [],
             )
-        sql_text = tree.sql(dialect="sqlite").lower()
+        sql_text = tree.sql(dialect=dialect).lower()
         aliases = {
             alias.alias.lower()
             for alias in tree.find_all(exp.Alias)

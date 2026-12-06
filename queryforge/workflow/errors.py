@@ -40,6 +40,7 @@ POLICY_RULE_CATEGORIES: dict[str, WorkflowErrorCategory] = {
     "ast_parse": WorkflowErrorCategory.syntax,
     "syntax_error": WorkflowErrorCategory.syntax,
     "table_scope": WorkflowErrorCategory.identifier,
+    "catalog_scope": WorkflowErrorCategory.permission,
     "column_scope": WorkflowErrorCategory.identifier,
     "column_scope_star": WorkflowErrorCategory.identifier,
     "ambiguous_column_scope": WorkflowErrorCategory.identifier,
@@ -49,6 +50,9 @@ POLICY_RULE_CATEGORIES: dict[str, WorkflowErrorCategory] = {
     "cross_join": WorkflowErrorCategory.permission,
     "limit_literal": WorkflowErrorCategory.budget,
     "max_limit": WorkflowErrorCategory.budget,
+    "unbounded_result": WorkflowErrorCategory.budget,
+    "max_tables": WorkflowErrorCategory.budget,
+    "max_joins": WorkflowErrorCategory.budget,
 }
 
 # Business-semantic validator rule names -> semantic category.
@@ -63,6 +67,7 @@ SEMANTIC_RULE_NAMES = (
 )
 
 _SQLITE_SUBSTRING_CATEGORIES: tuple[tuple[str, WorkflowErrorCategory], ...] = (
+    # SQLite engine messages
     ("no such table", WorkflowErrorCategory.identifier),
     ("no such column", WorkflowErrorCategory.identifier),
     ("has no column named", WorkflowErrorCategory.identifier),
@@ -76,6 +81,21 @@ _SQLITE_SUBSTRING_CATEGORIES: tuple[tuple[str, WorkflowErrorCategory], ...] = (
     ("disk i/o error", WorkflowErrorCategory.execution),
     ("unable to open database", WorkflowErrorCategory.execution),
     ("datatype mismatch", WorkflowErrorCategory.data_quality),
+    # DuckDB & PostgreSQL engine messages
+    ("table with name", WorkflowErrorCategory.identifier),
+    ("referenced column", WorkflowErrorCategory.identifier),
+    ("referenced table", WorkflowErrorCategory.identifier),
+    ("does not exist", WorkflowErrorCategory.identifier),
+    ("is ambiguous", WorkflowErrorCategory.identifier),
+    ("parser error:", WorkflowErrorCategory.syntax),
+    ("unterminated quoted", WorkflowErrorCategory.syntax),
+    ("must appear in the group by clause", WorkflowErrorCategory.semantic),
+    ("aggregate functions are not allowed", WorkflowErrorCategory.semantic),
+    ("invalid input syntax for", WorkflowErrorCategory.data_quality),
+    ("conversion error:", WorkflowErrorCategory.data_quality),
+    ("division by zero", WorkflowErrorCategory.execution),
+    ("read-only transaction", WorkflowErrorCategory.permission),
+    ("permission denied for", WorkflowErrorCategory.permission),
 )
 
 _KEYWORD_CATEGORIES: tuple[tuple[str, WorkflowErrorCategory], ...] = (

@@ -1,29 +1,62 @@
-"""Generate a structured SQLite query using the configured LLM."""
+"""Generate a structured read-only SQL query using the configured LLM."""
 
 import json
 import logging
 from typing import Any
 
 import sqlglot
-from sqlglot import expressions as exp
 from pydantic import ValidationError
+from sqlglot import expressions as exp
 
-from queryforge.workflow.node.base import Node
-from queryforge.infrastructure.models.base import BaseModelProvider, ModelResponseError
 from queryforge.core.schemas.models import (
     Context,
     NodeResult,
     ReasoningResult,
     SQLContext,
 )
+from queryforge.domain.semantic.sql_ast_index import (
+    dialect_display_name,
+    dialect_for_context,
+    normalize_dialect,
+)
+from queryforge.infrastructure.models.base import BaseModelProvider, ModelResponseError
+from queryforge.workflow.node.base import Node
 
 
 LOGGER = logging.getLogger("queryforge.sql")
 
+_DIALECT_GUIDANCE: dict[str, dict[str, str]] = {
+    "sqlite": {
+        "ratio_cast": "CAST(numerator AS REAL) / NULLIF(denominator, 0)",
+        "division_note": "SQLite integer division truncates; cast the numerator to REAL and use NULLIF for the denominator.",
+        "dialect_rules": (
+            "- Use SQLite date/time functions only (DATE, DATETIME, TIME, STRFTIME, JULIANDAY, UNIXEPOCH).\n"
+            "- Never emit ILIKE, QUALIFY, or DATE_TRUNC on SQLite."
+        ),
+    },
+    "duckdb": {
+        "ratio_cast": "CAST(numerator AS DOUBLE) / NULLIF(denominator, 0)",
+        "division_note": "DuckDB performs floating-point division, and NULLIF must guard every denominator.",
+        "dialect_rules": (
+            "- Use DuckDB native date/time functions (DATE_TRUNC, STRFTIME, DATE_DIFF, DATE_PART, EXTRACT).\n"
+            "- External file readers/extensions and non-main schemas or catalogs are strictly forbidden."
+        ),
+    },
+    "postgres": {
+        "ratio_cast": "CAST(numerator AS DOUBLE PRECISION) / NULLIF(denominator, 0)",
+        "division_note": "PostgreSQL integer division truncates; cast the numerator to DOUBLE PRECISION or NUMERIC and use NULLIF for the denominator.",
+        "dialect_rules": (
+            "- Use PostgreSQL 14+ date/time functions (DATE_TRUNC, DATE_PART, EXTRACT, TO_CHAR, TO_TIMESTAMP, DATE_BIN).\n"
+            "- Never emit STRFTIME or QUALIFY on PostgreSQL (unsupported by PostgreSQL).\n"
+            "- Never emit SELECT ... INTO or cross-database catalog references."
+        ),
+    },
+}
+
 
 class GenSqlNode(Node):
     name = "gen_sql"
-    description = "Generate SQLite SQL from the question and schemas"
+    description = "Generate governed read-only SQL from the question and schemas"
     MAX_TABLES_IN_PROMPT = 50
     MAX_COLUMNS_PER_TABLE = 100
 
@@ -34,9 +67,9 @@ class GenSqlNode(Node):
         if not context.relevant_tables:
             return self.failure("No table schemas are available for SQL generation")
 
+        dialect = dialect_for_context(context)
+        dialect_label = dialect_display_name(dialect)
         prompt = self._build_prompt(context)
-        if context.task_context.get("sql_dialect") == "duckdb":
-            prompt = prompt.replace("SQLite", "DuckDB") + "\nUse DuckDB native dates; external readers/extensions and non-main schemas are forbidden."
         try:
             payload = self.llm.generate_json(prompt)
             context.sql_context = SQLContext.model_validate(payload)
@@ -51,6 +84,7 @@ class GenSqlNode(Node):
                     context.sql_context.reasoning_validation = self._validate_reasoning(
                         context.sql_context.sql,
                         context.sql_context.reasoning_result,
+                        dialect=dialect,
                     )
                     if coercions:
                         context.sql_context.reasoning_validation["coercions"] = coercions
@@ -89,7 +123,7 @@ class GenSqlNode(Node):
             return self.failure(f"LLM JSON has invalid fields: {exc}")
         except Exception as exc:
             return self.failure(f"Could not generate SQL: {exc}")
-        return self.success("Generated SQLite query")
+        return self.success(f"Generated {dialect_label} query")
 
     #: Words a model may use instead of a number for ``confidence``.
     #:
@@ -205,10 +239,13 @@ class GenSqlNode(Node):
     def _validate_reasoning(
         sql: str,
         reasoning: ReasoningResult,
+        *,
+        dialect: str = "sqlite",
     ) -> dict[str, object]:
         warnings: list[str] = []
+        target_dialect = normalize_dialect(dialect)
         try:
-            tree = sqlglot.parse_one(sql, read="sqlite")
+            tree = sqlglot.parse_one(sql, read=target_dialect)
             sql_tables = {table.name for table in tree.find_all(exp.Table) if table.name}
             declared_tables = set(reasoning.tables)
             if declared_tables and not sql_tables.issubset(declared_tables):
@@ -242,6 +279,9 @@ class GenSqlNode(Node):
 
     @staticmethod
     def _build_prompt(context: Context) -> str:
+        dialect = dialect_for_context(context)
+        dialect_label = dialect_display_name(dialect)
+        profile = _DIALECT_GUIDANCE.get(dialect, _DIALECT_GUIDANCE["sqlite"])
         selected_tables = context.relevant_tables[: GenSqlNode.MAX_TABLES_IN_PROMPT]
         hidden_columns = (
             context.semantic_model.hidden_column_refs()
@@ -306,7 +346,7 @@ class GenSqlNode(Node):
         semantic_rule_lines = ""
         semantic_context_block = ""
         if context.semantic_model:
-            semantic_rule_lines = """- The physical SQLite schema is authoritative for identifier existence and types.
+            semantic_rule_lines = f"""- The physical {dialect_label} schema is authoritative for identifier existence and types.
 - Use the validated semantic model's entity/dimension synonyms for business meaning and
   prefer its declared relationships for joins.
 - Columns hidden by the semantic model are intentionally absent from the supplied schema
@@ -320,11 +360,11 @@ Deterministic semantic matches for this question:
 {json.dumps(semantic_matches, ensure_ascii=False, indent=2)}
 
 Semantic model rules:
-- The semantic model has already been validated against the physical SQLite schema.
+- The semantic model has already been validated against the physical {dialect_label} schema.
 - Map matched entity and dimension synonyms to their declared table and column.
 - Prefer declared relationship from/to columns when joining their entities.
 - The semantic model adds business meaning and visibility constraints; it never creates
-  a physical table or column and never overrides the current SQLite schema.
+  a physical table or column and never overrides the current {dialect_label} schema.
 """
         metric_context_block = ""
         if context.metric_matches:
@@ -358,27 +398,27 @@ Metric rules:
   inclusive dates. Do not substitute another date column.
 - Do not replace count, sum, or ratio metrics with a similarly named stored column.
 """
-        return f"""Generate one SQLite query that answers the user question.
+        return f"""Generate one {dialect_label} query that answers the user question.
 
 Rules:
-- You are a SQLite SQL expert.
+- You are a {dialect_label} SQL expert.
 - Generate only one read-only SELECT query. A WITH ... SELECT query is allowed.
 - Use only the tables and columns in the supplied schema.
+{profile["dialect_rules"]}
 {semantic_rule_lines.rstrip()}
 - Never invent table names or column names.
 - Never invent categorical filter values. Prefer exact values from the value hints below.
 - A successful query must answer the requested metric, not merely execute without error.
 - For a requested rate, ratio, or percentage, inspect the schema for matching numerator
   and denominator count columns. When available, calculate
-  CAST(numerator AS REAL) / NULLIF(denominator, 0) instead of substituting a similarly
+  {profile["ratio_cast"]} instead of substituting a similarly
   named stored percentage column, unless the user explicitly requests that stored column.
 - Match all qualifiers in a metric name, including age range, grade range, population,
   county, and school category. Numerator and denominator must use the same qualifiers.
 - For lowest/highest/top/bottom metrics, exclude NULL metric values and zero denominators.
 - Similar validated examples below are authoritative semantic evidence for metric formulas,
   filter columns, and category values. Use their semantic mapping when relevant, but adapt
-  the SQL safely: SQLite division must cast the numerator to REAL and use NULLIF for the
-  denominator.
+  the SQL safely: {profile["division_note"]}
 - When matching a category such as a school type, choose the column whose meaning and
   observed value best match the user's phrase; do not guess shortened labels.
 - Quote identifiers containing spaces or punctuation with double quotes.
@@ -407,7 +447,7 @@ must contribute to the final projection; unused CTEs cannot satisfy a metric.
 Regeneration feedback from a previous reflection (may be empty):
 {context.regeneration_feedback}
 
-Current SQLite schema (authoritative):
+Current {dialect_label} schema (authoritative):
 {json.dumps(schemas, ensure_ascii=False, indent=2)}
 
 SQL security policy (authoritative):
@@ -445,7 +485,7 @@ History usage rules:
 - Current schema, observed values, date context, and user wording always take precedence.
 - Reuse a historical metric formula or join only when its identifiers exist in the current
   schema and its business meaning matches the current question.
-- Adapt historical SQL safely to the current request and SQLite semantics.
+- Adapt historical SQL safely to the current request and {dialect_label} semantics.
 - Vector retrieved context is supporting evidence only. Never use a table, column, or
   categorical value from it unless it is also valid in the current authoritative schema
   or current observed value hints.

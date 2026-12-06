@@ -169,6 +169,7 @@ class ParallelCandidatesNode(Node):
                     reasoning_validation = GenSqlNode._validate_reasoning(
                         sql_context.sql,
                         reasoning_result,
+                        dialect=self.database_tool.dialect,
                     )
                 except ValueError as exc:
                     reasoning_validation = {

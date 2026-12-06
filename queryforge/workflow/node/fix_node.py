@@ -1,22 +1,26 @@
-"""Repair a failed or locally incorrect SQLite query with the configured LLM."""
+"""Repair a failed or locally incorrect SQL query with the configured LLM."""
 
 from __future__ import annotations
 
 import json
 import logging
 
-from queryforge.workflow.node.base import Node
-from queryforge.workflow.node.gen_sql_node import GenSqlNode
-from queryforge.infrastructure.models.base import BaseModelProvider, ModelResponseError
 from queryforge.core.schemas.models import Context, FixAttempt, NodeResult, SQLContext
 from queryforge.domain.semantic import normalize_sql_signature
+from queryforge.domain.semantic.sql_ast_index import (
+    dialect_display_name,
+    dialect_for_context,
+)
 from queryforge.domain.skills import SkillManager
+from queryforge.infrastructure.models.base import BaseModelProvider, ModelResponseError
+from queryforge.infrastructure.tools.database_tool import DatabaseTool, UnsafeSQLError
 from queryforge.workflow.errors import (
     WorkflowErrorCategory,
     guidance_for,
     record_error_category,
 )
-from queryforge.infrastructure.tools.database_tool import DatabaseTool, UnsafeSQLError
+from queryforge.workflow.node.base import Node
+from queryforge.workflow.node.gen_sql_node import GenSqlNode, _DIALECT_GUIDANCE
 
 
 LOGGER = logging.getLogger("queryforge.sql")
@@ -34,6 +38,7 @@ class FixNode(Node):
         if context.sql_context is None:
             return self.failure("No SQL is available to fix")
         original = context.sql_context
+        dialect = dialect_for_context(context)
         trigger = self._trigger(context)
         error_category = record_error_category(
             context, context.last_execution_error or trigger
@@ -49,13 +54,17 @@ class FixNode(Node):
             if not isinstance(explanation, str) or not explanation.strip():
                 return self.failure("Fix response must contain non-empty 'explanation'")
             try:
-                clean_sql = DatabaseTool.validate_readonly_sql(fixed_sql)
+                clean_sql = DatabaseTool.validate_readonly_shape(
+                    fixed_sql, dialect=dialect
+                )
             except UnsafeSQLError as exc:
                 return self.failure(f"Fixed SQL violates read-only policy: {exc}")
             if clean_sql.strip() == original.sql.strip():
                 return self.failure("Fix response repeated the previous SQL unchanged")
-            signature = normalize_sql_signature(clean_sql)
-            previous_attempts = self._previous_signatures(context, original)
+            signature = normalize_sql_signature(clean_sql, dialect=dialect)
+            previous_attempts = self._previous_signatures(
+                context, original, dialect=dialect
+            )
             if signature and signature in previous_attempts:
                 record_error_category(context, "Repeated SQL cycle")
                 return self.failure(
@@ -80,6 +89,7 @@ class FixNode(Node):
                 context.reasoning_validation = GenSqlNode._validate_reasoning(
                     clean_sql,
                     context.reasoning_result,
+                    dialect=dialect,
                 )
                 context.sql_context.reasoning_validation = context.reasoning_validation
             context.fix_attempts.append(
@@ -113,19 +123,24 @@ class FixNode(Node):
 
     @staticmethod
     def _previous_signatures(
-        context: Context, original: SQLContext
+        context: Context,
+        original: SQLContext,
+        *,
+        dialect: str = "sqlite",
     ) -> dict[str, str]:
         """Normalized signatures of every SQL already attempted in this run."""
         attempts: dict[str, str] = {}
-        original_signature = normalize_sql_signature(original.sql)
+        original_signature = normalize_sql_signature(original.sql, dialect=dialect)
         if original_signature:
             attempts[original_signature] = "the current SQL"
         for attempt in context.sql_attempt_history:
-            signature = normalize_sql_signature(attempt.sql)
+            signature = normalize_sql_signature(attempt.sql, dialect=dialect)
             if signature:
                 attempts.setdefault(signature, f"attempt {attempt.attempt_number}")
         for index, fix_attempt in enumerate(context.fix_attempts, start=1):
-            signature = normalize_sql_signature(fix_attempt.fixed_sql)
+            signature = normalize_sql_signature(
+                fix_attempt.fixed_sql, dialect=dialect
+            )
             if signature:
                 attempts.setdefault(signature, f"fix attempt {index}")
         return attempts
@@ -167,12 +182,17 @@ class FixNode(Node):
         metric_join_paths = [
             path.model_dump() for path in context.metric_join_paths
         ]
-        return f"""Repair the SQLite query using the error or reflection feedback.
+        dialect = dialect_for_context(context)
+        dialect_label = dialect_display_name(dialect)
+        profile = _DIALECT_GUIDANCE.get(dialect, _DIALECT_GUIDANCE["sqlite"])
+        return f"""Repair the {dialect_label} query using the error or reflection feedback.
 
 Rules:
 - Return exactly one JSON object with fields fixed_sql, explanation, and tables_used.
-- fixed_sql must be exactly one read-only SQLite SELECT or WITH ... SELECT query.
+- fixed_sql must be exactly one read-only {dialect_label} SELECT or WITH ... SELECT query.
 - Never generate DDL, DML, PRAGMA, multiple statements, or invented identifiers.
+{profile["dialect_rules"]}
+- {profile["division_note"]}
 - Preserve correct parts of the original query and make the smallest reliable correction.
 - Use the resolved date context and loaded Skill constraints when applicable.
 - Preserve matched structured metric expressions, default filters, allowed dimensions,

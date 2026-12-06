@@ -166,12 +166,21 @@ class SQLPolicyEngine:
         source_path: str | None = None,
         audit: bool = True,
         dialect: str = "sqlite",
+        enforce_table_scope: bool | None = None,
     ) -> None:
+        normalized_dialect = (dialect or "sqlite").strip().casefold()
+        if normalized_dialect in {"postgresql", "pg"}:
+            normalized_dialect = "postgres"
         self.policy = policy
         self.source_path = source_path
         self.audit = audit
-        self.dialect = dialect
+        self.dialect = normalized_dialect or "sqlite"
         self.schemas = {schema.table_name: schema for schema in schemas}
+        self.enforce_table_scope = (
+            (self.dialect == "duckdb" or bool(self.schemas))
+            if enforce_table_scope is None
+            else bool(enforce_table_scope)
+        )
         self._table_lookup = {name.casefold(): name for name in self.schemas}
         self._validate_configuration()
 
@@ -226,8 +235,13 @@ class SQLPolicyEngine:
                 if statement is not None and not isinstance(statement, exp.Semicolon)
             ]
         except ParseError as exc:
+            dialect_label = {
+                "sqlite": "SQLite",
+                "duckdb": "DuckDB",
+                "postgres": "PostgreSQL",
+            }.get(self.dialect, self.dialect.upper())
             raise self._violation(
-                "ast_parse", f"SQLite SQL could not be parsed: {exc}"
+                "ast_parse", f"{dialect_label} SQL could not be parsed: {exc}"
             ) from exc
         if len(statements) != 1:
             raise self._violation(
@@ -297,21 +311,12 @@ class SQLPolicyEngine:
                     continue
                 if self.dialect == "duckdb" and (source.catalog or source.db not in ("", "main") or not isinstance(source.this, exp.Identifier)):
                     raise self._violation("catalog_scope", "Only physical tables in the current main schema are supported")
+                if self.dialect == "postgres" and (source.catalog or not isinstance(source.this, exp.Identifier)):
+                    raise self._violation("catalog_scope", "Cross-database catalog references are forbidden in PostgreSQL")
                 table = self._canonical_table(source.name)
                 if table is None:
-                    # Silently skipping an unknown table let SQLite read
-                    # engine-internal relations such as `sqlite_master` (verified:
-                    # that statement was allowed while DuckDB refused it), so the
-                    # default backend had a policy blind spot the other backend did
-                    # not. Fail closed whenever the engine can be held to it: always
-                    # for a backend that enforces table scope itself, and for any
-                    # backend once the physical schema is known. A policy built
-                    # without schema metadata cannot tell "unknown" from
-                    # "undiscovered", so there only engine-internal relations are
-                    # refused instead of every table.
                     if (
-                        self.dialect == "duckdb"
-                        or self.schemas
+                        self.enforce_table_scope
                         or _is_engine_internal_relation(source.name)
                     ):
                         raise self._violation(

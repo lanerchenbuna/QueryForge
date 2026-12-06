@@ -200,25 +200,17 @@ class DatabaseTool:
         return f'"{value}"'
 
     @staticmethod
-    def validate_readonly_shape(sql: str) -> str:
+    def validate_readonly_shape(sql: str, *, dialect: str = "sqlite") -> str:
         """Refuse SQL that is not a single read-only statement. **Not** authorization.
 
         This check runs a :class:`SQLPolicyEngine` with an **empty schema** and a
-        default policy, so it enforces only what does not depend on knowing the
-        database:
+        default policy in the target ``dialect``, so it enforces only what does not
+        depend on knowing the database:
 
         * exactly one statement,
         * a read-only AST root (no INSERT/UPDATE/DDL/ATTACH/PRAGMA, no recursive CTE),
         * no dangerous function, and
         * ``LIMIT`` literals when the default policy asks for them.
-
-        It cannot enforce ``allowed_tables``, ``allowed_columns`` or table scope,
-        because it is given no schema to compare against — and with an empty schema
-        the engine deliberately lets an unknown table through (see
-        ``SQLPolicyEngine._validate_scopes``). An earlier name, ``validate_readonly_sql``,
-        invited callers to treat it as a security gate; ``sql_history_store`` used it
-        as the *only* gate on its import path, which is why the name is now explicit
-        about what it does and does not do.
 
         For authorization use :meth:`execute_sql` (or a :class:`DatabaseTool` bound
         to a real schema and the deployment's policy), which runs the full engine.
@@ -228,7 +220,13 @@ class DatabaseTool:
             raise UnsafeSQLError(
                 "SQL_SECURITY_ERROR run_id=- rule=ast_parse: empty SQL query"
             )
-        engine = SQLPolicyEngine(SQLSecurityPolicy(), [], audit=False)
+        engine = SQLPolicyEngine(
+            SQLSecurityPolicy(),
+            [],
+            audit=False,
+            dialect=dialect,
+            enforce_table_scope=False,
+        )
         try:
             engine.evaluate(sql)
         except SQLPolicyViolation as exc:
@@ -236,12 +234,7 @@ class DatabaseTool:
         return sql.strip()
 
     @staticmethod
-    def validate_readonly_sql(sql: str) -> str:
-        """Deprecated alias for :meth:`validate_readonly_shape`.
+    def validate_readonly_sql(sql: str, *, dialect: str = "sqlite") -> str:
+        """Deprecated alias for :meth:`validate_readonly_shape`."""
 
-        Kept so existing callers keep working; new code should call the explicit
-        name so the difference from an authorization gate is visible at the call
-        site.
-        """
-
-        return DatabaseTool.validate_readonly_shape(sql)
+        return DatabaseTool.validate_readonly_shape(sql, dialect=dialect)
