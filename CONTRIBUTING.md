@@ -44,5 +44,5 @@ Keep each pull request focused. Explain:
 3. tests and manual verification performed;
 4. compatibility or migration considerations.
 
-Public contribution intake should begin only after the repository owner selects and
-adds a project license.
+By submitting a pull request, you agree that your contribution will be licensed
+under the project's [Apache License 2.0](LICENSE).

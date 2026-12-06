@@ -16,6 +16,7 @@ policy enforcement, bounded recovery, and production-friendly delivery interface
 ![SQLGlot](https://img.shields.io/badge/SQL%20policy-SQLGlot-6B4FBB)
 ![Tests](https://img.shields.io/badge/tests-1080%20passed%2C%2025%20skipped-2EA44F)
 ![Offline acceptance](https://img.shields.io/badge/acceptance-13%2F13-7C3AED)
+![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)
 
 </div>
 
@@ -465,8 +466,7 @@ See the [evaluation guide](docs/nl2sql_evaluation.md) for benchmark commands and
 - [Security policy](SECURITY.md)
 - [Code of conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)
-
-No open-source license has been declared.
+- [Apache License 2.0](LICENSE)
 
 ## Deployment and Security
 
@@ -489,4 +489,4 @@ preserves its original data version. See [configuration](docs/configuration.md).
 - Warehouse-catalog integrations
 - Provider-independent usage and cost accounting
 
-Contributions and design discussions are welcome after the repository license is selected.
+Contributions and design discussions are welcome under the [Apache License 2.0](LICENSE).
