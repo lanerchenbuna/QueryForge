@@ -45,7 +45,7 @@ def audit_corpus(specs, path: Path) -> None:
 
 def audit_dataset_schemas(specs, datasets, root: Path) -> dict[str, str]:
     """Compare physical schemas, so renaming a dataset cannot evade holdout isolation."""
-    from queryforge.infrastructure.db.sqlite_connector import SQLiteConnector
+    from queryforge.infrastructure.db.adapters import open_database
 
     signatures, splits = {}, {}
     for spec in specs:
@@ -55,8 +55,14 @@ def audit_dataset_schemas(specs, datasets, root: Path) -> dict[str, str]:
         if dataset.get("split_scope") != spec.split:
             raise ValueError(f"dataset split_scope mismatch: {spec.dataset}")
         if spec.dataset not in signatures:
-            database = Path(dataset["database"])
-            connector = SQLiteConnector(str(database if database.is_absolute() else root / database))
+            raw_target = str(dataset["database"])
+            target_path = Path(raw_target)
+            resolved_target = (
+                raw_target
+                if "://" in raw_target or target_path.is_absolute()
+                else str(root / target_path)
+            )
+            connector = open_database(resolved_target)
             try:
                 schemas = [connector.describe_table(name).model_dump() for name in connector.list_tables()]
                 # Rows are deliberately excluded: copied data on the same schema still leaks.
