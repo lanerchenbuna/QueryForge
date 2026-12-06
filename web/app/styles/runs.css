@@ -1,0 +1,74 @@
+/* Run history toolbar and audit table */
+
+.runs-panel {
+  min-height: 520px;
+  padding: var(--spacing-200);
+}
+
+.runs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-75);
+  padding-bottom: var(--spacing-200);
+  border-bottom: 1px solid var(--border);
+}
+
+.table-search.wide {
+  width: 290px;
+  margin-left: auto;
+}
+
+.runs-table-head,
+.runs-table-row {
+  display: grid;
+  grid-template-columns: 75px minmax(280px, 1.7fr) 110px 55px 70px 80px 25px;
+  align-items: center;
+  gap: var(--spacing-75);
+}
+
+.runs-table-head {
+  min-height: 39px;
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+
+  font: var(--caption-3);
+}
+
+.runs-table-row {
+  width: 100%;
+  min-height: 67px;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+
+  font: var(--caption-5);
+}
+
+.runs-table-row:hover {
+  background: var(--surface-raised);
+}
+
+.run-question-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--spacing-50);
+}
+
+.run-question-cell strong {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  font: var(--caption-5);
+}
+
+.run-question-cell code {
+  color: var(--text-muted);
+
+  font: var(--caption-5);
+}
+

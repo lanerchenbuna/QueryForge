@@ -46,6 +46,7 @@ REQUIRED_FILES = (
     "CHANGELOG.md",
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
+    "LICENSE",
     "README.md",
     "README.zh-CN.md",
     "SECURITY.md",
@@ -53,7 +54,6 @@ REQUIRED_FILES = (
     "pyproject.toml",
     "sample_data/anime_streaming/anime_streaming.sqlite",
     "sample_data/anime_streaming/semantic_model.yml",
-    "web/.openai/hosting.json",
     "web/app/page.tsx",
     "web/package.json",
 )

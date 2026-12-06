@@ -1,0 +1,232 @@
+/* Data sources, table inventory, and publication pipeline */
+
+.sources-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(310px, 0.6fr);
+  gap: var(--spacing-100);
+}
+
+.table-inventory,
+.pipeline-panel {
+  min-height: 520px;
+  padding: var(--spacing-200);
+}
+
+.table-search,
+.entity-search {
+  display: flex;
+  width: 180px;
+  height: 32px;
+  align-items: center;
+  gap: var(--spacing-75);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-6);
+  background: var(--bg);
+  padding: 0 var(--spacing-75);
+}
+
+.table-search span,
+.entity-search span {
+  color: var(--text-muted);
+
+  font: var(--body-6);
+}
+
+.table-search input,
+.entity-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+
+  font: var(--caption-5);
+}
+
+.data-table {
+  margin-top: var(--spacing-200);
+}
+
+.data-table-head,
+.data-table-row {
+  display: grid;
+  align-items: center;
+  gap: var(--spacing-100);
+}
+
+.data-table-head.four,
+.data-table-row.four {
+  grid-template-columns: minmax(180px, 1.4fr) 90px 100px minmax(150px, 1fr);
+}
+
+.data-table-head {
+  min-height: 35px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+
+  font: var(--caption-3);
+}
+
+.data-table-row {
+  min-height: 54px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+
+  font: var(--caption-5);
+}
+
+.table-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-75);
+}
+
+.table-name i {
+  display: grid;
+  width: 23px;
+  height: 23px;
+  place-items: center;
+  border: 1px solid var(--action-primary);
+  border-radius: var(--radius-6);
+  background: var(--surface-selected);
+  color: var(--text-accent);
+  font-style: normal;
+
+  font: var(--caption-5);
+  font-family: var(--font-mono);
+}
+
+.table-name strong {
+  color: var(--text);
+
+  font: var(--caption-5);
+  font-family: var(--font-mono);
+}
+
+.type-pill {
+  border: 1px solid var(--surface-selected);
+  border-radius: var(--radius-4);
+  background: var(--surface-selected);
+  color: var(--text-accent);
+  padding: var(--spacing-25) var(--spacing-50);
+
+  font: var(--caption-5);
+}
+
+.type-pill.dimension {
+  border-color: var(--action-primary);
+  background: var(--surface-selected);
+  color: var(--text-tertiary);
+}
+
+.coverage-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-75);
+  color: var(--text-muted);
+
+  font: var(--caption-5);
+}
+
+.coverage-cell > i {
+  display: block;
+  width: 58px;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--border-subtle);
+}
+
+.coverage-cell b {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--action-primary);
+}
+
+.table-more {
+  width: 100%;
+  margin-top: var(--spacing-100);
+  background: transparent;
+  color: var(--action-primary);
+  padding: var(--spacing-75);
+
+  font: var(--caption-5);
+}
+
+.pipeline-steps {
+  margin-top: var(--spacing-200);
+}
+
+.pipeline-step {
+  position: relative;
+  display: grid;
+  min-height: 65px;
+  grid-template-columns: 30px 1fr;
+  gap: var(--spacing-75);
+}
+
+.pipeline-step > span {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  z-index: 2;
+  place-items: center;
+  border: 1px solid var(--action-primary);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--action-primary);
+
+  font: var(--caption-5);
+  font-family: var(--font-mono);
+}
+
+.pipeline-step > i {
+  position: absolute;
+  top: 27px;
+  bottom: -1px;
+  left: 13px;
+  width: 1px;
+  background: var(--surface);
+}
+
+.pipeline-step > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-50);
+  padding-top: var(--spacing-25);
+}
+
+.pipeline-step strong {
+
+  font: var(--caption-5);
+}
+
+.pipeline-step small {
+  color: var(--text-muted);
+
+  font: var(--caption-5);
+}
+
+.pipeline-note {
+  display: flex;
+  gap: var(--spacing-75);
+  border: 1px solid var(--warning-subtle);
+  border-radius: var(--radius-8);
+  background: var(--warning-subtle);
+  padding: var(--spacing-75);
+}
+
+.pipeline-note > span {
+  color: var(--text-warning);
+  font-weight: 600;
+}
+
+.pipeline-note p {
+  margin: 0;
+  color: var(--text-muted);
+
+  font: var(--caption-5);
+}
+

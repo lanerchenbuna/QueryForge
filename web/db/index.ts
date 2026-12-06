@@ -6,7 +6,7 @@ export function getDb() {
   const bindings = env as unknown as { DB?: D1Database };
   if (!bindings.DB) {
     throw new Error(
-      "Cloudflare D1 binding `DB` is unavailable. Set the `d1` field in .openai/hosting.json to `DB` or let your control plane inject the real binding values before using the database."
+      "Cloudflare D1 binding `DB` is unavailable. Configure the `DB` binding in your worker runtime before using the database."
     );
   }
 

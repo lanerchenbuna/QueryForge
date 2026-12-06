@@ -248,7 +248,7 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    if (studioAuthMode() === "chatgpt") {
+    if (studioAuthMode() === "header") {
       const userEmail = auth.user?.email;
       if (!userEmail || reviewedBy !== userEmail) {
         return Response.json(

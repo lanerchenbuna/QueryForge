@@ -49,8 +49,9 @@ read only. Dialogs support keyboard focus navigation and Escape to close.
 
 The [product tour](../README.md#product-tour) shows actual desktop screenshots.
 Shared palette roles, spacing, radii and named text styles live in
-`app/design-system.css`; workspace layouts and component states live in
-`app/globals.css`.
+`app/design-system.css`; domain-scoped workspace layouts and component states live in
+`app/styles/` (imported in cascade order by `app/globals.css`), and domain views,
+modals, and runtime adapters live under `app/studio/`.
 
 Data uploads are intentionally atomic: the upload endpoint refuses publication
 until a data domain is selected and its semantic contract has been reviewed and

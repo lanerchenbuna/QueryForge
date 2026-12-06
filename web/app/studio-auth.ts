@@ -1,38 +1,35 @@
-import type { ChatGPTUser } from "./chatgpt-auth";
 import { localRequestError } from "./lib/local-boundary";
 
-const USER_EMAIL_HEADER = "oai-authenticated-user-email";
-const USER_FULL_NAME_HEADER = "oai-authenticated-user-full-name";
-const USER_FULL_NAME_ENCODING_HEADER =
-  "oai-authenticated-user-full-name-encoding";
-const PERCENT_ENCODED_UTF8 = "percent-encoded-utf-8";
+export type StudioUser = {
+  displayName: string;
+  email: string;
+  fullName: string | null;
+};
 
-export type StudioAuthMode = "off" | "chatgpt";
+const USER_EMAIL_HEADER = "x-authenticated-user-email";
+const USER_NAME_HEADER = "x-authenticated-user-name";
+
+export type StudioAuthMode = "off" | "header";
 
 /**
  * Effective Studio auth mode, driven by the STUDIO_AUTH_MODE env var.
  * `off` (default) permits local single-user requests behind the loopback/origin
- * boundary; `chatgpt` requires
- * an `oai-authenticated-user-*` header on every Studio/proxy request.
+ * boundary; `header` requires an `x-authenticated-user-email` header supplied by
+ * a trusted reverse proxy on every Studio/proxy request.
  */
 export function studioAuthMode(): StudioAuthMode {
-  return process.env.STUDIO_AUTH_MODE === "chatgpt" ? "chatgpt" : "off";
+  return process.env.STUDIO_AUTH_MODE === "header" ? "header" : "off";
 }
 
 /**
- * Reads the ChatGPT-authenticated user from the incoming request headers.
+ * Reads the authenticated user from incoming reverse-proxy headers.
  * Returns null when no user header is present (regardless of auth mode).
  */
-export function getStudioUser(request: Request): ChatGPTUser | null {
-  const email = request.headers.get(USER_EMAIL_HEADER);
+export function getStudioUser(request: Request): StudioUser | null {
+  const email = request.headers.get(USER_EMAIL_HEADER)?.trim();
   if (!email) return null;
 
-  const encodedFullName = request.headers.get(USER_FULL_NAME_HEADER);
-  const fullName =
-    encodedFullName &&
-    request.headers.get(USER_FULL_NAME_ENCODING_HEADER) === PERCENT_ENCODED_UTF8
-      ? safeDecodeURIComponent(encodedFullName)
-      : null;
+  const fullName = request.headers.get(USER_NAME_HEADER)?.trim() || null;
 
   return {
     displayName: fullName ?? email,
@@ -42,20 +39,23 @@ export function getStudioUser(request: Request): ChatGPTUser | null {
 }
 
 export type StudioAuthResult = {
-  user: ChatGPTUser | null;
+  user: StudioUser | null;
   response: Response | null;
 };
 
 /**
- * Guards a Studio route handler. When STUDIO_AUTH_MODE is "chatgpt" and the
+ * Guards a Studio route handler. When STUDIO_AUTH_MODE is "header" and the
  * request carries no authenticated user, returns a 401 JSON response that the
- * handler must return immediately. When mode is "off" this never blocks and
- * always returns a null response.
+ * handler must return immediately. When mode is "off" this enforces the local
+ * loopback/same-origin boundary.
  */
 export function requireStudioUser(request: Request): StudioAuthResult {
-  if (studioAuthMode() !== "chatgpt") {
+  if (studioAuthMode() !== "header") {
     const error = localRequestError(request);
-    return { user: null, response: error ? Response.json({ detail: error }, { status: 403 }) : null };
+    return {
+      user: null,
+      response: error ? Response.json({ detail: error }, { status: 403 }) : null,
+    };
   }
   const user = getStudioUser(request);
   if (!user) {
@@ -68,12 +68,4 @@ export function requireStudioUser(request: Request): StudioAuthResult {
     };
   }
   return { user, response: null };
-}
-
-function safeDecodeURIComponent(value: string): string | null {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return null;
-  }
 }
