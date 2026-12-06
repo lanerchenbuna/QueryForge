@@ -20,6 +20,8 @@ const { profileSourceFiles, parseCsv } = await import(await load(new URL("../app
 const { localRequestError, localBackendBase } = await import(await load(new URL("../app/lib/local-boundary.ts", import.meta.url)));
 const { encodeSnapshot, expiredSnapshot } = await import(await load(new URL("../app/lib/run-snapshot.ts", import.meta.url)));
 const { sourceStatus } = await import(await load(new URL("../app/lib/source-status.ts", import.meta.url)));
+const { requireStudioUser } = await import(await load(new URL("../app/studio-auth.ts", import.meta.url)));
+const { normalizeQueryResult } = await import(await load(new URL("../app/studio/query-runtime.ts", import.meta.url)));
 
 test("failed, pending and unknown publications never display ready", () => {
   assert.equal(sourceStatus("ready"), "Ready");
@@ -69,4 +71,27 @@ test("snapshots cannot change run identity or terminal status", () => {
 test("expired, absent or corrupt snapshot expiry is unavailable", () => {
   for (const value of [null, "invalid", "2024-01-01T00:00:00Z"]) assert.equal(expiredSnapshot(value, Date.parse("2025-01-01")), true);
   assert.equal(expiredSnapshot("2026-01-01T00:00:00Z", Date.parse("2025-01-01")), false);
+});
+test("studio header auth mode enforces reverse-proxy user headers cleanly", async () => {
+  const prev = process.env.STUDIO_AUTH_MODE;
+  try {
+    process.env.STUDIO_AUTH_MODE = "header";
+    const denied = requireStudioUser(new Request("http://localhost:3000/api/studio/domains"));
+    assert.equal(denied.user, null);
+    assert.equal(denied.response.status, 401);
+    const allowed = requireStudioUser(new Request("http://localhost:3000/api/studio/domains", {
+      headers: { "x-authenticated-user-email": "analyst@example.com", "x-authenticated-user-name": "Analyst" },
+    }));
+    assert.equal(allowed.response, null);
+    assert.deepEqual(allowed.user, { displayName: "Analyst", email: "analyst@example.com", fullName: "Analyst" });
+  } finally {
+    if (prev === undefined) delete process.env.STUDIO_AUTH_MODE;
+    else process.env.STUDIO_AUTH_MODE = prev;
+  }
+});
+test("normalizeQueryResult preserves live provenance and rejects rowless payloads", () => {
+  const failed = normalizeQueryResult({ status: "success", run_id: "qf_rowless" });
+  assert.equal(failed.provenance, "live");
+  assert.equal(failed.status, "failed");
+  assert.deepEqual(failed.rows, []);
 });

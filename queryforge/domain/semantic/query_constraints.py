@@ -11,23 +11,31 @@ import re
 import sqlglot
 from sqlglot import exp
 
-from queryforge.domain.semantic.schemas import SemanticModel, SemanticMetric
+from queryforge.domain.semantic.schemas import SemanticMetric, SemanticModel
 
 
 class UnsupportedConstraint(ValueError):
     pass
 
 
+def _normalize_dialect(dialect: str | None) -> str:
+    lowered = (dialect or "sqlite").strip().casefold()
+    if lowered in {"postgresql", "pg"}:
+        return "postgres"
+    return lowered or "sqlite"
+
+
 def _mask_literals(text: str) -> str:
     return re.sub(r"'(?:[^']|'')*'", lambda m: " " * len(m.group()), text)
 
 
-def literal_predicate(text: str) -> exp.Expression:
+def literal_predicate(text: str, *, dialect: str = "sqlite") -> exp.Expression:
     """Accept only column/literal predicates, never functions or query clauses."""
     if re.search(r";|--|/\*|\*/", _mask_literals(text)):
         raise UnsupportedConstraint("comments and multiple statements are unsupported")
+    read_dialect = _normalize_dialect(dialect)
     try:
-        trees = sqlglot.parse(f"SELECT 1 WHERE {text}", read="sqlite")
+        trees = sqlglot.parse(f"SELECT 1 WHERE {text}", read=read_dialect)
     except Exception as exc:
         raise UnsupportedConstraint("filter cannot be parsed") from exc
     if len(trees) != 1 or not isinstance(trees[0], exp.Select):
@@ -66,13 +74,14 @@ def literal_predicate(text: str) -> exp.Expression:
     return predicate
 
 
-def extract_filters(question: str) -> tuple[str, list[str]]:
+def extract_filters(question: str, *, dialect: str = "sqlite") -> tuple[str, list[str]]:
     """Separate explicit filter text from metric/grouping intent.
 
     Quoted values cannot introduce a marker or a trailing grouping instruction.
     Non-temporal 'for/with' clauses must use literal comparison syntax; an
     unparsed slice cannot silently turn into an unrestricted total.
     """
+    target_dialect = _normalize_dialect(dialect)
     masked = _mask_literals(question)
     marker = re.search(
         r"\b(?:where|filtered\s+by|only\s+include)\b|只看|仅看|筛选|条件为|其中", masked, re.I
@@ -101,12 +110,19 @@ def extract_filters(question: str) -> tuple[str, list[str]]:
     rest = tail[boundary.start():] if boundary else ""
     fragment = tail[:boundary.start()] if boundary else tail
     fragment = fragment.strip().rstrip("?？。")
-    predicate = literal_predicate(fragment)
-    return question[:marker.start()] + rest, [predicate.sql(dialect="sqlite")]
+    predicate = literal_predicate(fragment, dialect=target_dialect)
+    return question[:marker.start()] + rest, [predicate.sql(dialect=target_dialect)]
 
 
-def bind_filters(model: SemanticModel, metrics: list[SemanticMetric], filters: list[str]) -> list[str]:
+def bind_filters(
+    model: SemanticModel,
+    metrics: list[SemanticMetric],
+    filters: list[str],
+    *,
+    dialect: str = "sqlite",
+) -> list[str]:
     """Resolve an unqualified column to the metric base entity, fail closed."""
+    target_dialect = _normalize_dialect(dialect)
     entity = next(e for e in model.entities if e.name == metrics[0].entity)
     columns = set(entity.expected_columns + entity.primary_key + entity.grain)
     columns.update(d.column for d in entity.dimensions)
@@ -116,12 +132,10 @@ def bind_filters(model: SemanticModel, metrics: list[SemanticMetric], filters: l
     columns.difference_update(entity.hidden_columns)
     bound = []
     for text in filters:
-        predicate = literal_predicate(text)
+        predicate = literal_predicate(text, dialect=target_dialect)
         for column in predicate.find_all(exp.Column):
             if column.db or column.catalog:
                 raise UnsupportedConstraint("database-qualified filters are unsupported")
-            # Cross-fact filters must name a conformed, governed dimension. An
-            # unqualified fact-local predicate has no common population meaning.
             targets = [e for e in model.entities if column.table in {e.name, e.table}
                        and any(d.column == column.name for d in e.dimensions)
                        and column.name not in e.hidden_columns]
@@ -138,21 +152,23 @@ def bind_filters(model: SemanticModel, metrics: list[SemanticMetric], filters: l
                     or column.table not in {"", entity.table, entity.name}):
                 raise UnsupportedConstraint(f"unknown or unavailable filter column {column.sql()!r}")
             column.set("table", exp.to_identifier(entity.table))
-        bound.append(predicate.sql(dialect="sqlite"))
+        bound.append(predicate.sql(dialect=target_dialect))
     return bound
 
 
-def require_filter_predicates(sql: str, filters: list[str], *, metric_ctes: list[str] | None = None) -> None:
-    """Prove each requested predicate is a mandatory WHERE conjunct.
-
-    Looking for a column or literal anywhere in SQL is insufficient: an OR
-    branch could make the requested restriction optional. Compiled queries use
-    exact predicates, so AST equality is a conservative delivery check.
-    """
+def require_filter_predicates(
+    sql: str,
+    filters: list[str],
+    *,
+    metric_ctes: list[str] | None = None,
+    dialect: str = "sqlite",
+) -> None:
+    """Prove each requested predicate is a mandatory WHERE conjunct."""
     if not filters:
         return
+    target_dialect = _normalize_dialect(dialect)
     try:
-        tree = sqlglot.parse_one(sql, read="sqlite")
+        tree = sqlglot.parse_one(sql, read=target_dialect)
     except Exception as exc:
         raise UnsupportedConstraint("compiled filter SQL cannot be verified") from exc
     scopes = [tree]
@@ -173,5 +189,8 @@ def require_filter_predicates(sql: str, filters: list[str], *, metric_ctes: list
         where = scope.args.get("where") if isinstance(scope, exp.Select) else None
         observed = conjuncts(where.this) if where else []
         for text in filters:
-            if any(predicate not in observed for predicate in conjuncts(literal_predicate(text))):
+            if any(
+                predicate not in observed
+                for predicate in conjuncts(literal_predicate(text, dialect=target_dialect))
+            ):
                 raise UnsupportedConstraint("request_incomplete: SQL is missing a mandatory filter predicate")

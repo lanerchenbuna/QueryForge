@@ -18,6 +18,10 @@ from typing import Any
 from queryforge.workflow.node.base import Node
 from queryforge.infrastructure.models.base import BaseModelProvider, ModelResponseError
 from queryforge.core.schemas.models import Context, NodeResult, SQLContext
+from queryforge.domain.semantic.sql_ast_index import (
+    dialect_display_name,
+    dialect_for_context,
+)
 from queryforge.infrastructure.tools.database_tool import DatabaseTool, UnsafeSQLError
 from queryforge.orchestration.tools import (
     BudgetManager,
@@ -223,7 +227,8 @@ class ToolLoopNode(Node):
         observations: list[dict[str, Any]],
         round_number: int,
     ) -> dict[str, Any]:
-        prompt = f"""Choose one bounded read-only action for a SQLite question.
+        dialect_label = dialect_display_name(dialect_for_context(context))
+        prompt = f"""Choose one bounded read-only action for a {dialect_label} question.
 Return exactly one JSON object with thought, action, and params.
 Allowed actions: list_tables, describe_table, preview_distinct_values,
 execute_sql_preview, final_answer.

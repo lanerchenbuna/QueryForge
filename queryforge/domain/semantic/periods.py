@@ -8,35 +8,92 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 
-from .query_constraints import UnsupportedConstraint
+from .query_constraints import UnsupportedConstraint, _normalize_dialect
 
 
 def time_contract(metric):
     return metric.analysis.time if metric.analysis else None
 
 
-def calendar_source_sql(reference):
+def calendar_source_sql(reference, *, dialect: str = "sqlite"):
+    target = _normalize_dialect(dialect)
+    if target == "duckdb":
+        text = f"CAST({reference} AS VARCHAR)"
+        return (
+            f"CASE WHEN regexp_matches({text}, '^[0-9]{{8}}$') "
+            f"THEN SUBSTR({text}, 1, 4) || '-' || SUBSTR({text}, 5, 2) || '-' || SUBSTR({text}, 7, 2) "
+            f"ELSE SUBSTR({text}, 1, 10) END"
+        )
+    if target == "postgres":
+        text = f"CAST({reference} AS TEXT)"
+        return (
+            f"CASE WHEN {text} ~ '^[0-9]{{8}}$' "
+            f"THEN SUBSTRING({text} FROM 1 FOR 4) || '-' || SUBSTRING({text} FROM 5 FOR 2) || '-' || SUBSTRING({text} FROM 7 FOR 2) "
+            f"ELSE SUBSTRING({text} FROM 1 FOR 10) END"
+        )
     text = f"CAST({reference} AS TEXT)"
     return (f"CASE WHEN {text} GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' "
-              f"THEN SUBSTR({text}, 1, 4) || '-' || SUBSTR({text}, 5, 2) || '-' || SUBSTR({text}, 7, 2) "
+            f"THEN SUBSTR({text}, 1, 4) || '-' || SUBSTR({text}, 5, 2) || '-' || SUBSTR({text}, 7, 2) "
             f"ELSE {text} END")
 
 
-def calendar_sql(reference, contract=None):
-    source = calendar_source_sql(reference)
+def calendar_sql(reference, contract=None, *, dialect: str = "sqlite"):
+    target = _normalize_dialect(dialect)
+    source = calendar_source_sql(reference, dialect=target)
+    if target == "duckdb":
+        return f"TRY_CAST({source} AS DATE)"
+    if target == "postgres":
+        return f"CAST({source} AS DATE)"
     modifier = f", '{contract.timezone}'" if contract and contract.timezone != "UTC" else ""
     return f"DATE({source}{modifier})"
 
 
-def invalid_time_sql(reference, contract=None):
+def invalid_time_sql(reference, contract=None, *, dialect: str = "sqlite"):
+    target = _normalize_dialect(dialect)
+    if target == "duckdb":
+        source = calendar_source_sql(reference, dialect="duckdb")
+        return f"({reference} IS NULL OR TRY_CAST({source} AS DATE) IS NULL)"
+    if target == "postgres":
+        text = f"CAST({reference} AS TEXT)"
+        return f"({reference} IS NULL OR NOT ({text} ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}' OR {text} ~ '^[0-9]{{8}}$'))"
     source = calendar_source_sql(reference)
     civil = f"SUBSTR({source}, 1, 10)"
     return f"({calendar_sql(reference, contract)} IS NULL OR DATE({civil}) IS NULL OR DATE({civil}) != {civil})"
 
 
-def bucket_sql(reference, grain, contract=None):
-    day = calendar_sql(reference, contract)
+def bucket_sql(reference, grain, contract=None, *, dialect: str = "sqlite"):
+    target = _normalize_dialect(dialect)
+    day = calendar_sql(reference, contract, dialect=target)
     fiscal = contract.fiscal_year_start_month if contract else 1
+
+    if target == "duckdb":
+        if grain == "weekly":
+            return f"STRFTIME(DATE_TRUNC('week', {day}), '%Y-%m-%d')"
+        if fiscal != 1 and grain in {"quarterly", "yearly"}:
+            unit = "quarter" if grain == "quarterly" else "year"
+            shifted = f"({day} - INTERVAL '{fiscal - 1} months')"
+            return f"STRFTIME(CAST(DATE_TRUNC('{unit}', {shifted}) + INTERVAL '{fiscal - 1} months' AS DATE), '%Y-%m-%d')"
+        formats = {"daily": "%Y-%m-%d", "monthly": "%Y-%m", "yearly": "%Y"}
+        if grain in formats:
+            return f"STRFTIME({day}, '{formats[grain]}')"
+        if grain == "quarterly":
+            return f"STRFTIME({day}, '%Y') || '-Q' || CAST(EXTRACT(QUARTER FROM {day}) AS VARCHAR)"
+        return None
+
+    if target == "postgres":
+        if grain == "weekly":
+            return f"TO_CHAR(DATE_TRUNC('week', {day}), 'YYYY-MM-DD')"
+        if fiscal != 1 and grain in {"quarterly", "yearly"}:
+            unit = "quarter" if grain == "quarterly" else "year"
+            shifted = f"({day} - INTERVAL '{fiscal - 1} months')"
+            return f"TO_CHAR(DATE_TRUNC('{unit}', {shifted}) + INTERVAL '{fiscal - 1} months', 'YYYY-MM-DD')"
+        pg_formats = {"daily": "YYYY-MM-DD", "monthly": "YYYY-MM", "yearly": "YYYY"}
+        if grain in pg_formats:
+            return f"TO_CHAR({day}, '{pg_formats[grain]}')"
+        if grain == "quarterly":
+            return f"TO_CHAR({day}, 'YYYY') || '-Q' || CAST(EXTRACT(QUARTER FROM {day}) AS INTEGER)"
+        return None
+
     if grain == "weekly":
         return f"DATE({day}, '-' || ((CAST(STRFTIME('%w', {day}) AS INTEGER) + 6) % 7) || ' days')"
     formats = {"daily": "%Y-%m-%d", "monthly": "%Y-%m", "yearly": "%Y"}
@@ -121,7 +178,6 @@ def comparison_context(context, baseline, grain, contract=None):
     ranges = list(context.ranges)
     for span in context.ranges:
         first, last = date.fromisoformat(span.start_date), date.fromisoformat(span.end_date)
-        # Include the complete baseline buckets, never a clipped month-end shift.
         start, _ = period_bounds(baseline_day(period_bounds(first, grain, contract)[0], baseline, grain), grain, contract)
         _, end = period_bounds(baseline_day(period_bounds(last, grain, contract)[0], baseline, grain), grain, contract)
         ranges.append(span.model_copy(update={"expression": "comparison baseline:" + baseline,

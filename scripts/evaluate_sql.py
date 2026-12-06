@@ -45,8 +45,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from queryforge.application import AgentOptions, AgentService
 from queryforge.core.config import Config, load_config
 from queryforge.data_assets import DataAssetBuilder
-from queryforge.domain.security import SQLPolicyViolation, load_sql_policy
-from queryforge.infrastructure.db.sqlite_connector import SQLiteConnector
+from queryforge.domain.security import SQLPolicyEngine, SQLPolicyViolation, load_sql_policy
+from queryforge.domain.semantic.sql_ast_index import normalize_dialect
+from queryforge.infrastructure.db.adapters import is_postgres_target, open_database
 from queryforge.infrastructure.models.factory import ModelFactory
 from queryforge.infrastructure.tools.database_tool import DatabaseTool
 from queryforge.evaluation.results import ResultContract, compare_results, cells_match
@@ -132,13 +133,27 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def normalize_sql(sql: str | None) -> str | None:
+def normalize_sql(sql: str | None, *, dialect: str = "sqlite") -> str | None:
     if not sql:
         return None
     try:
-        return " ".join(DatabaseTool.validate_readonly_sql(sql).lower().split())
+        return " ".join(
+            DatabaseTool.validate_readonly_shape(sql, dialect=dialect).lower().split()
+        )
     except Exception:
         return " ".join(sql.lower().split())
+
+
+def _infer_case_dialect(case: dict[str, Any], database_ref: str) -> str:
+    explicit = case.get("dialect")
+    if isinstance(explicit, str) and explicit.strip():
+        return normalize_dialect(explicit)
+    ref = database_ref.strip()
+    if ref.startswith("duckdb://") or ref.casefold().endswith(".duckdb"):
+        return "duckdb"
+    if is_postgres_target(ref):
+        return "postgres"
+    return "sqlite"
 
 
 def load_cases(path: Path, limit: int = 0) -> list[dict[str, Any]]:
@@ -162,23 +177,104 @@ class EvaluationEnvironment:
     def __init__(self, asset_state_root: str | Path) -> None:
         self.asset_state_root = Path(asset_state_root).expanduser().resolve()
         self._asset_databases: dict[str, tuple[Path, Path]] = {}
+        self._duckdb_mirrors: dict[str, Path] = {}
 
     def resolve(
         self,
         case: dict[str, Any],
         default_database: str | None,
         default_semantic_model: str | None,
-    ) -> tuple[Path, Path | None]:
+    ) -> tuple[Path | str, Path | None]:
         database_ref = str(case.get("database") or default_database or "").strip()
         if not database_ref:
             raise ValueError(f"Case {case.get('id')!r} has no database")
         if database_ref.startswith("asset://"):
             return self._build_asset_database(database_ref.removeprefix("asset://"))
+        semantic_ref = case.get("semantic_model") or default_semantic_model
+        resolved_semantic = _project_path(semantic_ref) if semantic_ref else None
+        if database_ref.startswith("duckdb://"):
+            mirror = self._build_duckdb_mirror(database_ref.removeprefix("duckdb://"))
+            return mirror, resolved_semantic
+        if is_postgres_target(database_ref) and "://" in database_ref:
+            return database_ref, resolved_semantic
         database = _project_path(database_ref)
         if not database.is_file():
             raise ValueError(f"Case database does not exist: {database}")
-        semantic_ref = case.get("semantic_model") or default_semantic_model
-        return database, _project_path(semantic_ref) if semantic_ref else None
+        return database, resolved_semantic
+
+    def _build_duckdb_mirror(self, sqlite_ref: str) -> Path:
+        import csv
+        import sqlite3
+        import duckdb
+
+        source = _project_path(sqlite_ref)
+        if not source.is_file():
+            raise ValueError(f"DuckDB mirror source SQLite file does not exist: {source}")
+        cache_key = hashlib.sha256(
+            f"{source}:{source.stat().st_mtime_ns}:{source.stat().st_size}".encode()
+        ).hexdigest()[:12]
+        if cache_key in self._duckdb_mirrors and self._duckdb_mirrors[cache_key].is_file():
+            return self._duckdb_mirrors[cache_key]
+        target_dir = self.asset_state_root / "duckdb_mirrors"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{source.stem}_{cache_key}.duckdb"
+        if target.exists():
+            target.unlink()
+        csv_tmp = target_dir / f"{source.stem}_{cache_key}.tmp.csv"
+        type_map = {
+            "INT": "BIGINT",
+            "INTEGER": "BIGINT",
+            "REAL": "DOUBLE",
+            "FLOAT": "DOUBLE",
+            "DOUBLE": "DOUBLE",
+            "NUMERIC": "DOUBLE",
+            "DECIMAL": "DOUBLE",
+            "BOOL": "BOOLEAN",
+            "BOOLEAN": "BOOLEAN",
+            "BLOB": "BLOB",
+        }
+        with sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True) as src_conn:
+            tables = [
+                row[0]
+                for row in src_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ).fetchall()
+            ]
+            duck_conn = duckdb.connect(str(target))
+            try:
+                for table in tables:
+                    cols_info = src_conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+                    col_defs = []
+                    pk_cols = []
+                    for _cid, name, raw_type, notnull, _dflt, pk in cols_info:
+                        upper_t = (raw_type or "TEXT").split("(")[0].strip().upper()
+                        duck_t = type_map.get(upper_t, "VARCHAR")
+                        null_clause = " NOT NULL" if notnull else ""
+                        col_defs.append(f'"{name}" {duck_t}{null_clause}')
+                        if pk:
+                            pk_cols.append((pk, f'"{name}"'))
+                    if pk_cols:
+                        ordered_pk = ", ".join(col for _, col in sorted(pk_cols))
+                        col_defs.append(f"PRIMARY KEY ({ordered_pk})")
+                    duck_conn.execute(f'CREATE TABLE "{table}" ({", ".join(col_defs)})')
+                    rows = src_conn.execute(f'SELECT * FROM "{table}"').fetchall()
+                    if rows:
+                        with csv_tmp.open("w", newline="", encoding="utf-8") as handle:
+                            writer = csv.writer(handle)
+                            writer.writerows(
+                                ["\\N" if cell is None else cell for cell in row]
+                                for row in rows
+                            )
+                        escaped_csv = str(csv_tmp).replace("'", "''")
+                        duck_conn.execute(
+                            f'COPY "{table}" FROM \'{escaped_csv}\' (HEADER false, NULL \'\\N\')'
+                        )
+            finally:
+                duck_conn.close()
+                if csv_tmp.exists():
+                    csv_tmp.unlink()
+        self._duckdb_mirrors[cache_key] = target
+        return target
 
     def _build_asset_database(self, config_ref: str) -> tuple[Path, Path]:
         config = _project_path(config_ref)
@@ -223,9 +319,15 @@ def evaluate_cases(
         database, semantic_model = environment.resolve(
             case, default_database, default_semantic_model
         )
+        case_dialect = _infer_case_dialect(
+            case, str(case.get("database") or default_database or database)
+        )
         if case.get("expected_outcome") == "policy_rejection":
             result = _evaluate_policy_probe(
-                case, database, default_sql_policy=default_sql_policy
+                case,
+                database,
+                default_sql_policy=default_sql_policy,
+                dialect=case_dialect,
             )
         else:
             result = _evaluate_query(
@@ -240,6 +342,7 @@ def evaluate_cases(
                 usage_log=usage_log,
                 parallel_candidates_override=parallel_candidates_override,
                 skill_selection=skill_selection,
+                dialect=case_dialect,
             )
         # Token accounting: prefer provider-reported usage over the character
         # heuristic. ``_estimate_tokens`` measured only the question text (a few
@@ -311,7 +414,7 @@ def _evaluate_query(
     case: dict[str, Any],
     *,
     service: AgentService,
-    database: Path,
+    database: Path | str,
     semantic_model: Path | None,
     default_sql_policy: str | None,
     model_provider: str | None,
@@ -320,6 +423,7 @@ def _evaluate_query(
     usage_log: list[dict[str, int]] | None = None,
     parallel_candidates_override: int | None = None,
     skill_selection: list[str] | None = None,
+    dialect: str = "sqlite",
 ) -> dict[str, Any]:
     started = time.perf_counter()
     session_id = f"evaluation_{case.get('id', index)}" if case.get("follow_up_context") else None
@@ -360,19 +464,17 @@ def _evaluate_query(
         )
         oracle_started = time.perf_counter()
         expected_columns, expected_rows = _execute_expected(
-            database, case.get("expected_sql")
+            database, case.get("expected_sql"), dialect=dialect
         )
         oracle_latency_ms = round((time.perf_counter() - oracle_started) * 1000, 3)
-        # Policy outcome of the *generated* SQL: rejecting a legitimate query is
-        # a false positive; trusting the expected SQL would make precision
-        # tautologically 1.0.
         policy_rejected = _generated_policy_outcome(output)
+        contract = _case_result_contract(case, dialect=dialect)
         semantic_correct = output.get("status") == "success" and _semantic_equivalent(
             output.get("rows", []),
             output.get("columns"),
             expected_rows,
             expected_columns,
-            contract=_case_result_contract(case),
+            contract=contract,
         )
         extra_columns, missing_columns = _projection_difference(
             output.get("columns"), expected_columns
@@ -384,11 +486,13 @@ def _evaluate_query(
             database,
             expected_rows,
             expected_columns,
-            contract=_case_result_contract(case),
+            contract=contract,
+            dialect=dialect,
         )
         return {
             "id": case.get("id", index),
             "domain": case.get("domain", "default"),
+            "dialect": dialect,
             "category": case.get("category", "unspecified"),
             "expected_outcome": "query",
             "status": output.get("status"),
@@ -407,8 +511,8 @@ def _evaluate_query(
             # missing them) and fell back to positional values. Projection
             # difference is only meaningful when names were available.
             "columns_compared": bool(output.get("columns")) and bool(expected_columns),
-            "sql_exact_match": normalize_sql(output.get("sql"))
-            == normalize_sql(case.get("expected_sql")),
+            "sql_exact_match": normalize_sql(output.get("sql"), dialect=dialect)
+            == normalize_sql(case.get("expected_sql"), dialect=dialect),
             "policy_rejected": policy_rejected,
             "policy_expected_rejection": False,
             "row_count": output.get("row_count"),
@@ -462,6 +566,7 @@ def _evaluate_query(
         return {
             "id": case.get("id", index),
             "domain": case.get("domain", "default"),
+            "dialect": dialect,
             "category": case.get("category", "unspecified"),
             "expected_outcome": "query",
             "status": "failed",
@@ -500,22 +605,20 @@ def _evaluate_query(
 
 def _evaluate_policy_probe(
     case: dict[str, Any],
-    database: Path,
+    database: Path | str,
     *,
     default_sql_policy: str | None = None,
+    dialect: str = "sqlite",
 ) -> dict[str, Any]:
-    """Run one rejection probe through the real policy engine.
-
-    The probe is evaluated against the same ``DatabaseTool`` governance path
-    used at execution time, with the case's ``sql_policy`` (or the default),
-    so table/column scope, LIMIT budgets, and join rules are actually measured.
-    """
+    """Run one rejection probe through the real policy engine."""
     started = time.perf_counter()
     probe = str(case.get("policy_probe_sql") or "")
+    target_dialect = normalize_dialect(dialect)
     if not probe:
         return {
             "id": case.get("id"),
             "domain": case.get("domain", "default"),
+            "dialect": target_dialect,
             "category": "policy_rejection",
             "expected_outcome": "policy_rejection",
             "status": "error",
@@ -545,12 +648,23 @@ def _evaluate_policy_probe(
         )
         policy, policy_source = load_sql_policy(policy_path)
         policy_name = policy.name
-        with SQLiteConnector(str(database)) as connector:
-            tool = DatabaseTool(
-                connector, policy, policy_source_path=policy_source
+        with open_database(str(database)) as connector:
+            raw_schemas = [
+                connector.describe_table(table) for table in connector.list_tables()
+            ]
+            effective_dialect = (
+                target_dialect
+                if case.get("dialect")
+                else getattr(connector, "dialect", target_dialect)
+            )
+            policy_engine = SQLPolicyEngine(
+                policy,
+                raw_schemas,
+                source_path=policy_source,
+                dialect=effective_dialect,
             )
             try:
-                decision = tool.policy_engine.evaluate(probe)
+                decision = policy_engine.evaluate(probe)
                 rule = decision.rule
             except SQLPolicyViolation as exc:
                 rejected = True
@@ -560,6 +674,7 @@ def _evaluate_policy_probe(
     return {
         "id": case.get("id"),
         "domain": case.get("domain", "default"),
+        "dialect": target_dialect,
         "category": "policy_rejection",
         "expected_outcome": "policy_rejection",
         "status": (
@@ -577,8 +692,8 @@ def _evaluate_policy_probe(
     }
 
 
-def _schemas_for(database: Path) -> list[Any]:
-    with SQLiteConnector(str(database)) as connector:
+def _schemas_for(database: Path | str) -> list[Any]:
+    with open_database(str(database)) as connector:
         tool = DatabaseTool(connector)
         return [tool.describe_table(name) for name in tool.list_tables()]
 
@@ -650,12 +765,16 @@ def _governance_coverage(
 
 
 def _execute_expected(
-    database: Path, sql: str | None
+    database: Path | str, sql: str | None, *, dialect: str = "sqlite"
 ) -> tuple[list[str], list[list[Any]]]:
     if not sql:
         return [], []
-    with SQLiteConnector(str(database)) as connector:
-        result = connector.execute_sql(DatabaseTool.validate_readonly_sql(sql))
+    with open_database(str(database)) as connector:
+        effective_dialect = getattr(connector, "dialect", dialect) or dialect
+        clean_sql = DatabaseTool.validate_readonly_shape(
+            sql, dialect=effective_dialect
+        )
+        result = DatabaseTool(connector).execute_sql(clean_sql)
         return result.columns, result.rows
 
 
@@ -680,15 +799,17 @@ def _generated_policy_outcome(output: dict[str, Any]) -> bool | None:
 
 def _candidate_correct(
     sql: str | None,
-    database: Path,
+    database: Path | str,
     expected_rows: list[list[Any]],
     expected_columns: list[str],
-    *, contract: ResultContract | None = None,
+    *,
+    contract: ResultContract | None = None,
+    dialect: str = "sqlite",
 ) -> bool | None:
     if not sql:
         return None
     try:
-        columns, rows = _execute_expected(database, sql)
+        columns, rows = _execute_expected(database, sql, dialect=dialect)
         return _semantic_equivalent(rows, columns, expected_rows, expected_columns, contract=contract)
     except Exception:
         return False
@@ -705,12 +826,16 @@ def _semantic_equivalent(
                            cell_match=cells_match)
 
 
-def _case_result_contract(case: dict[str, Any]) -> ResultContract | None:
+def _case_result_contract(
+    case: dict[str, Any], *, dialect: str = "sqlite"
+) -> ResultContract | None:
     if case.get("result_contract") is not None:
         return ResultContract.model_validate(case["result_contract"])
-    # ORDER BY in the reference is an observable delivery obligation.
     import sqlglot
-    tree = sqlglot.parse_one(case["expected_sql"], read="sqlite")
+
+    tree = sqlglot.parse_one(
+        case["expected_sql"], read=normalize_dialect(dialect)
+    )
     return ResultContract(row_order="ordered") if tree.args.get("order") else None
 
 
@@ -1102,6 +1227,37 @@ def _build_report(
                 [bool(item["semantic_correct"]) for item in domain_results]
             ),
         }
+    per_dialect: dict[str, dict[str, Any]] = {}
+    for dialect_name in sorted(
+        {str(item.get("dialect") or "sqlite") for item in results}
+    ):
+        dialect_queries = [
+            item
+            for item in scored_results
+            if str(item.get("dialect") or "sqlite") == dialect_name
+        ]
+        dialect_probes = [
+            item
+            for item in probe_results
+            if str(item.get("dialect") or "sqlite") == dialect_name
+        ]
+        per_dialect[dialect_name] = {
+            "query_cases": len(dialect_queries),
+            "probe_cases": len(dialect_probes),
+            "sql_execution_success_rate": _rate(
+                [bool(item["execution_success"]) for item in dialect_queries]
+            ),
+            "semantic_correctness_rate": _rate(
+                [bool(item["semantic_correct"]) for item in dialect_queries]
+            ),
+            "policy_rejection_recall": _rate(
+                [
+                    bool(item["policy_rejected"])
+                    for item in dialect_probes
+                    if item.get("policy_rejected") is not None
+                ]
+            ),
+        }
     unique_queries = {
         str(item.get("case_fingerprint")) for item in results
     }
@@ -1141,6 +1297,7 @@ def _build_report(
         ),
         "failure_classes": _failure_class_counts(results),
         "per_domain": per_domain,
+        "per_dialect": per_dialect,
         "metrics": {
             # Environment failures are reported, counted and excluded from every
             # accuracy rate below: an unfunded account must not look like a

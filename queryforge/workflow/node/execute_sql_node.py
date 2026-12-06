@@ -25,7 +25,11 @@ class ExecuteSqlNode(Node):
         if context.sql_context is None:
             return self.failure("No generated SQL is available")
         context.execution_result = None
-        projection_error = validate_output_contract(context.task.question, context.sql_context.sql)
+        projection_error = validate_output_contract(
+            context.task.question,
+            context.sql_context.sql,
+            dialect=self.database_tool.dialect,
+        )
         if projection_error:
             context.task_context["output_contract_error"] = projection_error
             record_error_category(context, projection_error)

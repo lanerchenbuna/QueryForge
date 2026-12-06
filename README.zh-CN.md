@@ -16,6 +16,7 @@
 ![SQLGlot](https://img.shields.io/badge/SQL%20治理-SQLGlot-6B4FBB)
 ![Tests](https://img.shields.io/badge/tests-1080%20passed%2C%2025%20skipped-2EA44F)
 ![Offline acceptance](https://img.shields.io/badge/acceptance-13%2F13-7C3AED)
+![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)
 
 </div>
 
@@ -445,8 +446,7 @@ make web-check        # Studio lint、类型、构建与测试
 - [安全策略](SECURITY.md)
 - [行为准则](CODE_OF_CONDUCT.md)
 - [变更记录](CHANGELOG.md)
-
-仓库尚未声明开源许可证。
+- [Apache-2.0 许可证](LICENSE)
 
 ## 部署与安全
 

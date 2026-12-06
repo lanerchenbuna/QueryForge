@@ -33,12 +33,24 @@ class _UnsupportedSource(ValueError):
     pass
 
 
-def check_sql_sources(sql: object, required_tables: list[str]) -> SourceCoverage:
+def _normalize_dialect(dialect: str | None) -> str:
+    lowered = (dialect or "sqlite").strip().casefold()
+    if lowered in {"postgresql", "pg"}:
+        return "postgres"
+    return lowered or "sqlite"
+
+
+def check_sql_sources(
+    sql: object,
+    required_tables: list[str],
+    *,
+    dialect: str = "sqlite",
+) -> SourceCoverage:
     """Verify physical source names without executing SQL or consulting runtime.
 
-    This contract supports the isolated SQLite fixtures: ASCII identifiers,
-    unqualified names and the ``main`` namespace, SELECTs, non-recursive CTEs
-    and set operations.
+    Supports isolated SQLite, DuckDB, and PostgreSQL queries: ASCII identifiers,
+    unqualified names and the backend's default schema (``main`` on SQLite/DuckDB,
+    ``public`` on PostgreSQL), SELECTs, non-recursive CTEs, and set operations.
     Other namespaces, recursive CTEs, source functions and unsupported scopes
     return unverified. Values, aliases and the model's own verdict are ignored.
     """
@@ -51,14 +63,15 @@ def check_sql_sources(sql: object, required_tables: list[str]) -> SourceCoverage
     required = {name.strip().casefold() for name in required_tables}
     if not isinstance(sql, str) or not sql.strip():
         return SourceCoverage(False, reason="missing_sql")
+    target_dialect = _normalize_dialect(dialect)
+    allowed_schemas = {"public"} if target_dialect == "postgres" else {"main"}
     try:
-        statements = sqlglot.parse(sql, read="sqlite")
+        statements = sqlglot.parse(sql, read=target_dialect)
         if len(statements) != 1 or not isinstance(statements[0], (exp.Select, exp.SetOperation)):
             return SourceCoverage(False, reason="unsupported_statement")
-        # SQLGlot's Unicode normalization must not equate distinct SQLite names.
         if any(not node.name.isascii() for node in statements[0].find_all(exp.Identifier)):
             return SourceCoverage(False, reason="unsupported_identifier")
-        tree = normalize_identifiers(statements[0], dialect="sqlite")
+        tree = normalize_identifiers(statements[0], dialect=target_dialect)
         if any(node.args.get("recursive") for node in tree.find_all(exp.With)):
             return SourceCoverage(False, reason="recursive_cte")
         root = build_scope(tree)
@@ -79,7 +92,7 @@ def check_sql_sources(sql: object, required_tables: list[str]) -> SourceCoverage
                 elif isinstance(source, exp.Table) and isinstance(source.this, exp.Identifier):
                     if not source.name:
                         raise _UnsupportedSource("unsupported_source")
-                    if source.catalog or (source.db and source.db.casefold() != "main"):
+                    if source.catalog or (source.db and source.db.casefold() not in allowed_schemas):
                         raise _UnsupportedSource("unsupported_namespace")
                     active.add(source.name.casefold())
                 else:

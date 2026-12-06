@@ -22,7 +22,11 @@ if FASTAPI_AVAILABLE:
 else:  # pragma: no cover - exercised by a clean base-only installation
     TestClient = None
 
-from queryforge.interfaces.api.app import APIUnavailableError, create_app
+from queryforge.interfaces.api.app import (
+    APIUnavailableError,
+    classify_transport_error,
+    create_app,
+)
 from queryforge import __version__
 from queryforge.core.config import Config
 from queryforge.interfaces.gateway import GatewayAdapter
@@ -335,6 +339,101 @@ max_limit: 1
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["sql"], "SELECT name FROM items")
         self.assertEqual(response.json()["row_count"], 2)
+
+    def test_classify_transport_error_distinguishes_400_422_500_502_504(self):
+        from queryforge.core.schemas.models import Context, SqlPolicyDecision, SqlTask
+        from queryforge.domain.security.sql_policy import SQLPolicyViolation
+        from queryforge.infrastructure.db.adapter import (
+            AdapterQueryError,
+            AdapterTimeoutError,
+            AdapterUnavailableError,
+        )
+        from queryforge.infrastructure.models.base import ModelError
+        from queryforge.orchestration.tools.specs import ToolBudgetError
+        from queryforge.workflow.workflow import WorkflowError
+
+        self.assertEqual(classify_transport_error(ValueError("bad option")), (400, "bad option"))
+        self.assertEqual(classify_transport_error(TypeError("bad field")), (400, "bad field"))
+
+        policy_violation = SQLPolicyViolation(
+            SqlPolicyDecision(
+                run_id="qf_test",
+                policy_name="default",
+                allowed=False,
+                rule="read_only_ast",
+                reason="write denied",
+            )
+        )
+        status, detail = classify_transport_error(policy_violation)
+        self.assertEqual(status, 422)
+        self.assertIn("SQL_SECURITY_ERROR", detail)
+
+        ctx = Context(task=SqlTask(question="q", database_path="items.sqlite"))
+        wf_err = WorkflowError("gen_sql", "Output contract mismatch", ctx)
+        self.assertEqual(classify_transport_error(wf_err)[0], 422)
+        self.assertEqual(classify_transport_error(AdapterQueryError("bad column"))[0], 422)
+
+        self.assertEqual(
+            classify_transport_error(ModelError("upstream 503")),
+            (502, "upstream 503"),
+        )
+        self.assertEqual(
+            classify_transport_error(AdapterUnavailableError("driver missing")),
+            (502, "driver missing"),
+        )
+
+        self.assertEqual(
+            classify_transport_error(TimeoutError("request timed out")),
+            (504, "request timed out"),
+        )
+        self.assertEqual(
+            classify_transport_error(AdapterTimeoutError("sql deadline exceeded")),
+            (504, "sql deadline exceeded"),
+        )
+        deadline_budget = ToolBudgetError("deadline exhausted")
+        deadline_budget.limit = "model_deadline_ms"
+        self.assertEqual(classify_transport_error(deadline_budget)[0], 504)
+
+        class APITimeoutError(Exception):
+            pass
+
+        chained_timeout = ModelError("provider failed")
+        chained_timeout.__cause__ = APITimeoutError("read timeout")
+        self.assertEqual(classify_transport_error(chained_timeout)[0], 504)
+
+        with self.assertLogs("queryforge.api", level="ERROR"):
+            status, detail = classify_transport_error(RuntimeError("secret stack detail"))
+        self.assertEqual((status, detail), (500, "Internal server error."))
+
+    @unittest.skipUnless(FASTAPI_AVAILABLE, "optional FastAPI dependencies not installed")
+    def test_fastapi_routes_map_400_422_500_502_504_without_leaking_500_details(self):
+        from queryforge.core.schemas.models import Context, SqlTask
+        from queryforge.infrastructure.models.base import ModelError
+        from queryforge.workflow.workflow import WorkflowError
+
+        ctx = Context(task=SqlTask(question="q", database_path="items.sqlite"))
+        cases = [
+            (ValueError("invalid parameter"), 400, "invalid parameter"),
+            (WorkflowError("execute_sql", "policy blocked", ctx), 422, "policy blocked"),
+            (ModelError("provider HTTP 502"), 502, "provider HTTP 502"),
+            (TimeoutError("upstream timed out"), 504, "upstream timed out"),
+            (RuntimeError("sensitive internal path /srv/db"), 500, "Internal server error."),
+        ]
+        for raised, expected_code, expected_text in cases:
+            class ErrorService(StubService):
+                def ask(self, question, options=None):
+                    raise raised
+
+                def stream(self, question, options=None):
+                    raise raised
+
+            client = TestClient(create_app(ErrorService()), raise_server_exceptions=False)
+            for path in ("/ask", "/ask/stream"):
+                response = client.post(path, json={"question": "List names"})
+                self.assertEqual(response.status_code, expected_code, (path, raised))
+                self.assertIn(expected_text, response.json()["detail"])
+                if expected_code == 500:
+                    self.assertNotIn("sensitive internal path", response.text)
 
     def test_mcp_missing_sdk_has_clear_install_hint(self):
         with patch.dict(sys.modules, {"mcp": None, "mcp.server": None, "mcp.server.fastmcp": None}):

@@ -41,8 +41,11 @@ For SSE, send the same body to `/ask/stream`. Each `data:` line is a `WorkflowEv
 only progress metadata. Use `report: true` to create a static report after a successful execution,
 then retrieve it from `/report/<run_id>`.
 
-Errors caused by invalid inputs return `400`; workflow, policy, or execution failures return
-`422`. SQL policy denials include a named `SQL_SECURITY_ERROR` and occur before SQLite execution.
+Errors caused by invalid inputs return `400`; governed workflow, policy, semantic, or
+query-execution rejections return `422`; upstream model or database availability failures
+return `502`; timeouts return `504`; and unexpected internal server defects return `500`
+with a sanitized error message. SQL policy denials include a named `SQL_SECURITY_ERROR`
+and occur before SQLite execution.
 
 Reports expire by HTML file modification time (30 days by default). Expired or
 unsafe report paths return `404`; symlinked HTML/manifests cannot be served or

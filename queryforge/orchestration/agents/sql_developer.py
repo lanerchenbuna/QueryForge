@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from queryforge.core.schemas.models import Context
+from queryforge.domain.semantic.sql_ast_index import dialect_for_context
 from queryforge.orchestration.agents.base import RoleAgent
 from queryforge.orchestration.schemas import ArtifactRef, TaskState
-from queryforge.core.schemas.models import Context
 
 
 class SQLDeveloperAgent(RoleAgent):
@@ -12,13 +13,14 @@ class SQLDeveloperAgent(RoleAgent):
     artifact_type = "sql_candidate"
 
     def run(self, state: TaskState, context: Context) -> ArtifactRef:
+        dialect = dialect_for_context(context)
         if context.sql_context is None:
             return self.emit(
                 state,
                 {
                     "attempt": self._next_attempt(state),
                     "sql": None,
-                    "dialect": "sqlite",
+                    "dialect": dialect,
                     "explanation": None,
                     "tables_used": [],
                     "generated_by": "existing GenSqlNode/FixNode",
@@ -32,7 +34,7 @@ class SQLDeveloperAgent(RoleAgent):
             {
                 "attempt": self._next_attempt(state),
                 "sql": context.sql_context.sql,
-                "dialect": "sqlite",
+                "dialect": dialect,
                 "explanation": context.sql_context.explanation,
                 "tables_used": context.sql_context.tables_used,
                 "generated_by": "existing GenSqlNode/FixNode",

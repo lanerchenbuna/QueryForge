@@ -889,14 +889,20 @@ test("stream outcomes map onto Studio statuses without softening", () => {
 });
 
 test("the Studio wires the real stream, labels the mode and keeps the non-streaming path", async () => {
-  const [page, proxy, runsRoute] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  const [pageParts, proxy, runsRoute] = await Promise.all([
+    Promise.all([
+      readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../app/studio/use-studio-workspace.ts", import.meta.url), "utf8"),
+      readFile(new URL("../app/studio/query-runtime.ts", import.meta.url), "utf8"),
+      readFile(new URL("../app/studio/views/ask-view.tsx", import.meta.url), "utf8"),
+    ]),
     readFile(
       new URL("../app/api/queryforge/[...path]/route.ts", import.meta.url),
       "utf8",
     ),
     readFile(new URL("../app/api/studio/runs/route.ts", import.meta.url), "utf8"),
   ]);
+  const page = pageParts.join("\n");
 
   // The real consumer is used, with the real route, and its verdicts are used.
   assert.match(page, /\/api\/queryforge\/ask\/stream/);

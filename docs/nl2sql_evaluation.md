@@ -76,6 +76,12 @@ measured — not just the static read-only rejections.
 - `candidate_selection_uplift`: selected candidate semantic correctness minus the
   first generated candidate's correctness on candidate-enabled cases.
 - `per_domain`: per-domain execution-success and semantic-correctness rates.
+- `per_dialect`: per-dialect (`sqlite`, `duckdb`, `postgres`) query counts, probe
+  counts, execution-success rates, semantic-correctness rates, and policy recall.
+  Cross-dialect benchmark cases live in
+  [cross_dialect_nl2sql.jsonl](../evaluation/gold/cross_dialect_nl2sql.jsonl)
+  (using `duckdb://...` mirrors for zero-setup offline DuckDB evaluation alongside
+  SQLite and PostgreSQL dialect probes).
 
 The report also exposes `query_count`, `probe_count`, and `unique_case_count`
 so coverage is reported honestly (uniqueness is computed from a fingerprint of

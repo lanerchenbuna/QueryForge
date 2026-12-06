@@ -3,6 +3,7 @@ name = "queryforge"
 dynamic = ["version"]
 description = "A governed AI data analytics and NL2SQL platform for SQLite"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.11"
 keywords = ["ai", "analytics", "data-agent", "nl2sql", "semantic-layer", "sqlite"]
 classifiers = [

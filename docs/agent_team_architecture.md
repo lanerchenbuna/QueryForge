@@ -109,22 +109,57 @@ application/
 └── event_stream.py
 
 domain/semantic/
-├── schemas.py         # strict semantic and contract data structures
-├── model.py           # loading, physical validation, matching, Join Path resolution
+├── schemas.py              # strict semantic and contract data structures
+├── model.py                # loading, physical validation, matching, Join Path resolution
+├── sql_ast_index.py        # dialect normalization, AST scope index, SQL signatures
+├── query_spec_compiler.py  # governed QuerySpec compilation across SQLite/DuckDB/PostgreSQL
+├── sql_validator.py        # deterministic AST business-semantics validator
 ├── contract_validator.py
 └── subject.py
 
 data_assets/
-├── models.py          # declarative asset contracts
-├── sources.py         # CSV, Parquet, JSON API adapters
-├── transforms.py      # normalization, quality, watermark helpers
-└── pipeline.py        # build transaction and publication coordination
+├── models.py               # declarative asset contracts
+├── sources.py              # CSV, Parquet, JSON API adapters
+├── transforms.py           # normalization, quality, watermark helpers
+└── pipeline.py             # build transaction and publication coordination
 
 orchestration/
-├── gates.py           # deterministic stage-gate evaluation
-├── quality.py         # artifact payload validation
-└── orchestrator/      # lifecycle and delivery coordination
+├── gates.py                # deterministic stage-gate evaluation
+├── quality.py              # artifact payload validation
+├── planner/                # plan validation, executor, executor_models, executor_diagnostics
+└── orchestrator/           # lifecycle and delivery coordination
+
+evaluation/
+├── answer_extraction.py    # payload adapters, evidence lookup, numeric traceability
+├── task_checks.py          # fixed-name checks and failure classification
+├── usage_and_aggregation.py # token/cost accounting and report aggregation
+└── evaluator.py            # isolated per-task scoring and report recomputation
 ```
 
-The public compatibility namespaces remain as re-export shims. New code should import
-from the modular paths above.
+## Legacy Compatibility Shims & Deprecation Schedule
+
+Top-level compatibility shims from the pre-modular layout emit `DeprecationWarning` on import via `queryforge/_compat.py` during the `0.1.x`–`0.2.x` migration window and are scheduled for physical removal in **QueryForge `0.3.0`**.
+
+| Deprecated Namespace | Canonical Replacement | Kind | Removal Target |
+|---|---|---|---|
+| `queryforge.agent` | `queryforge.workflow` | Package shim | `0.3.0` |
+| `queryforge.agent_team` | `queryforge.orchestration` | Package shim | `0.3.0` |
+| `queryforge.api` | `queryforge.interfaces.api` | Package shim | `0.3.0` |
+| `queryforge.db` | `queryforge.infrastructure.db` | Package shim | `0.3.0` |
+| `queryforge.gateway` | `queryforge.interfaces.gateway` | Package shim | `0.3.0` |
+| `queryforge.mcp` | `queryforge.interfaces.mcp` | Package shim | `0.3.0` |
+| `queryforge.models` | `queryforge.infrastructure.models` | Package shim | `0.3.0` |
+| `queryforge.schemas` | `queryforge.core.schemas` | Package shim | `0.3.0` |
+| `queryforge.security` | `queryforge.domain.security` | Package shim | `0.3.0` |
+| `queryforge.semantic` | `queryforge.domain.semantic` | Package shim | `0.3.0` |
+| `queryforge.service` | `queryforge.application` | Package shim | `0.3.0` |
+| `queryforge.skills` | `queryforge.domain.skills` | Package shim | `0.3.0` |
+| `queryforge.storage` | `queryforge.infrastructure.storage` | Package shim | `0.3.0` |
+| `queryforge.config` | `queryforge.core.config` | Root module shim | `0.3.0` |
+| `queryforge.observability` | `queryforge.core.observability` | Root module shim | `0.3.0` |
+
+### Migration & Removal Gates
+
+1. **Zero internal usage**: All modules under `queryforge/`, `scripts/`, and new tests must import exclusively from canonical namespaces. `tests/test_legacy_imports.py` statically parses the repository AST to block any internal regression back to legacy shim paths.
+2. **Observable deprecation warnings**: External callers running Python with `-Wd` or `PYTHONWARNINGS=default` receive a `DeprecationWarning` naming the exact canonical replacement module and target removal version (`0.3.0`).
+3. **`0.3.0` cutover checklist**: Delete the 13 `queryforge/<shim>/` directories, `queryforge/config.py`, `queryforge/observability.py`, and `queryforge/_compat.py`, and convert `tests/test_legacy_imports.py` to assert `ModuleNotFoundError` for retired paths.

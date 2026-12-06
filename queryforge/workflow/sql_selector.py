@@ -64,6 +64,7 @@ class SQLSelector:
         evaluations: list[dict[str, Any]] = []
         seen_signatures: dict[str, int] = {}
         preview_count = 0
+        dialect = getattr(self.database_tool, "dialect", "sqlite")
         for index, candidate in enumerate(candidates):
             if self.cancel_check and self.cancel_check():
                 return {"selected_index": None, "selected_sql": None,
@@ -71,7 +72,7 @@ class SQLSelector:
                         "preview_status": "cancelled"}
             sql = candidate.get("sql")
             signature = (
-                normalize_sql_signature(sql)
+                normalize_sql_signature(sql, dialect=dialect)
                 if isinstance(sql, str) and sql.strip()
                 else ""
             )
@@ -159,9 +160,12 @@ class SQLSelector:
             "duplicate_of": None,
             "semantic_validation": None,
         }
+        dialect = getattr(self.database_tool, "dialect", "sqlite")
         try:
-            clean_sql = DatabaseTool.validate_readonly_sql(str(sql))
-            projection_error = validate_output_contract(context.task.question, clean_sql)
+            clean_sql = DatabaseTool.validate_readonly_shape(str(sql), dialect=dialect)
+            projection_error = validate_output_contract(
+                context.task.question, clean_sql, dialect=dialect
+            )
             if projection_error:
                 evaluation["rejection_reason"] = projection_error
                 return evaluation

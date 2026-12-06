@@ -6,10 +6,21 @@ import asyncio
 import inspect
 import json
 import logging
-from typing import Callable
+from typing import Any, Callable
 
 from queryforge import __version__
 from queryforge.core.config import Config
+from queryforge.domain.security.sql_policy import SQLPolicyViolation
+from queryforge.infrastructure.db.adapter import (
+    AdapterPolicyError,
+    AdapterQueryError,
+    AdapterTimeoutError,
+    AdapterTypeError,
+    AdapterUnavailableError,
+    AdapterUnsupportedError,
+)
+from queryforge.infrastructure.models.base import ModelError
+from queryforge.infrastructure.tools.database_tool import UnsafeSQLError
 from queryforge.interfaces.api.schemas import (
     AnalyzeRequest,
     AskRequest,
@@ -23,7 +34,9 @@ from queryforge.interfaces.gateway import GatewayAdapter
 from queryforge.interfaces.transport_security import request_api_key_matches
 from queryforge.application import AgentService
 from queryforge.application.analysis_planner import AnalysisPlannerService
+from queryforge.orchestration.tools.specs import ToolBudgetError
 from queryforge.workflow.event_emitter import PROTOCOL_VERSION
+from queryforge.workflow.workflow import WorkflowError
 
 LOGGER = logging.getLogger("queryforge.api")
 
@@ -49,10 +62,74 @@ REPORT_SECURITY_HEADERS = {
 }
 
 _PUBLIC_PATHS = frozenset({"/health", "/openapi.json", "/docs", "/redoc"})
+_DEADLINE_BUDGET_LIMITS = frozenset(
+    {"model_deadline_ms", "wall_clock_ms", "sql_timeout_ms"}
+)
 
 
 class APIUnavailableError(RuntimeError):
     pass
+
+
+def _iter_exception_chain(exc: BaseException):
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = (
+            current.__cause__
+            if current.__cause__ is not None
+            else current.__context__
+        )
+
+
+def classify_transport_error(exc: Exception) -> tuple[int, Any]:
+    """Map domain, adapter, upstream, timeout, and internal errors to HTTP codes.
+
+    * 400: malformed client input, invalid options/JSON, or unready domain.
+    * 422: governed workflow, SQL policy, semantic contract, or query rejection.
+    * 502: upstream model provider or database backend availability failure.
+    * 504: model, database, or execution deadline timeout.
+    * 500: unexpected internal error (logged server-side with sanitized detail).
+    """
+
+    chain = tuple(_iter_exception_chain(exc))
+
+    for item in chain:
+        if isinstance(item, (TimeoutError, AdapterTimeoutError)):
+            return 504, str(exc) or "Upstream operation timed out."
+        if (
+            isinstance(item, ToolBudgetError)
+            and getattr(item, "limit", None) in _DEADLINE_BUDGET_LIMITS
+        ):
+            return 504, str(exc) or "Operation exceeded its execution deadline."
+        if item.__class__.__name__.endswith(("TimeoutError", "TimeoutException")):
+            return 504, str(exc) or "Upstream operation timed out."
+
+    for item in chain:
+        if isinstance(item, (ModelError, AdapterUnavailableError)):
+            return 502, str(exc) or "Upstream provider or database backend error."
+
+    if isinstance(
+        exc,
+        (
+            WorkflowError,
+            SQLPolicyViolation,
+            UnsafeSQLError,
+            AdapterPolicyError,
+            AdapterUnsupportedError,
+            AdapterQueryError,
+            AdapterTypeError,
+        ),
+    ):
+        return 422, str(exc)
+
+    if isinstance(exc, (ValueError, TypeError, json.JSONDecodeError)):
+        return 400, str(exc)
+
+    LOGGER.exception("unhandled_api_error error_type=%s", exc.__class__.__name__)
+    return 500, "Internal server error."
 
 
 def load_transport_config(service: object) -> tuple[Config | None, str | None]:
@@ -139,13 +216,17 @@ def create_app(service: AgentService | None = None):
                 return JSONResponse({"detail": "Cross-origin local API request denied."}, status_code=403)
         return await call_next(request)
 
-    def call(operation: Callable[[], dict | list]):
+    def raise_http_error(exc: Exception) -> None:
+        if isinstance(exc, HTTPException):
+            raise exc
+        status_code, detail = classify_transport_error(exc)
+        raise HTTPException(status_code=status_code, detail=detail) from exc
+
+    def call(operation: Callable[[], Any]):
         try:
             return operation()
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise_http_error(exc)
 
     @app.get("/health")
     def health():
@@ -169,9 +250,11 @@ def create_app(service: AgentService | None = None):
 
         A structured clarification/blocked outcome is reported as HTTP 400 with
         the full result body (there is no partial success to hide), an invalid
-        request is a 400 via ValueError, and anything unexpected is a 422. The
-        route names its entrypoint (``api``) so the planner applies the same
-        transport path allowlist as ``/ask``.
+        request is a 400 via ValueError, governed workflow/query rejections are
+        422, upstream provider/backend failures are 502, timeouts are 504, and
+        unexpected server defects are 500. The route names its entrypoint
+        (``api``) so the planner applies the same transport path allowlist as
+        ``/ask``.
         """
 
         planner = AnalysisPlannerService(config_loader=agent_service.config_loader)
@@ -235,13 +318,12 @@ def create_app(service: AgentService | None = None):
         a bounded timeout, so a disconnect is noticed while the run continues.
         """
 
-        try:
-            event_stream = agent_service.stream(
+        event_stream = call(
+            lambda: agent_service.stream(
                 request.question,
                 request.to_options(entrypoint="api_stream"),
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        )
 
         return StreamingResponse(
             sse_event_generator(event_stream, http),
@@ -292,10 +374,8 @@ def create_app(service: AgentService | None = None):
                 contract=contract,
             )
             return {"status": "published", "domain": result.to_dict()}
-        except (PublishError, ValueError, TypeError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise_http_error(exc)
 
     @app.get("/report/{run_id}")
     def report(run_id: str):
@@ -308,6 +388,8 @@ def create_app(service: AgentService | None = None):
             )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise_http_error(exc)
 
     @app.post("/reports/expire")
     def expire_reports(request: ReportExpireRequest):

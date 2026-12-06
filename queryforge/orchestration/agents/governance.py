@@ -56,7 +56,11 @@ class GovernanceAgent(RoleAgent):
             )
             raise
 
-        risks = self._risk_findings(sql, decision.columns)
+        risks = self._risk_findings(
+            sql,
+            decision.columns,
+            dialect=getattr(database_tool, "dialect", "sqlite"),
+        )
         return self.emit(
             state,
             {
@@ -77,8 +81,14 @@ class GovernanceAgent(RoleAgent):
         )
 
     @classmethod
-    def _risk_findings(cls, sql: str, columns: list[str]) -> list[dict[str, str]]:
-        tree = sqlglot.parse_one(sql, read="sqlite")
+    def _risk_findings(
+        cls,
+        sql: str,
+        columns: list[str],
+        *,
+        dialect: str = "sqlite",
+    ) -> list[dict[str, str]]:
+        tree = sqlglot.parse_one(sql, read=dialect or "sqlite")
         findings: list[dict[str, str]] = []
         joins = list(tree.find_all(exp.Join))
         if len(joins) >= 3:
