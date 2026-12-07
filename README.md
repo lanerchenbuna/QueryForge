@@ -12,9 +12,9 @@ policy enforcement, bounded recovery, and production-friendly delivery interface
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Architecture](#how-it-works) · [Documentation](#documentation)
 
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-read--only-003B57?logo=sqlite&logoColor=white)
+![Dialects](https://img.shields.io/badge/SQL-SQLite%20%7C%20DuckDB%20%7C%20PostgreSQL-003B57)
 ![SQLGlot](https://img.shields.io/badge/SQL%20policy-SQLGlot-6B4FBB)
-![Tests](https://img.shields.io/badge/tests-1080%20passed%2C%2025%20skipped-2EA44F)
+![Tests](https://img.shields.io/badge/tests-1115%20passed%2C%2025%20skipped-2EA44F)
 ![Offline acceptance](https://img.shields.io/badge/acceptance-13%2F13-7C3AED)
 ![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)
 
@@ -449,6 +449,7 @@ See the [evaluation guide](docs/nl2sql_evaluation.md) for benchmark commands and
 | --- | --- |
 | Architecture | [Agent team architecture](docs/agent_team_architecture.md) |
 | Configuration | [Configuration reference](docs/configuration.md) |
+| Limits & scale | [Model specs, runtime limits & verified scale](docs/runtime_limits.md) |
 | Studio | [Visual workspace and semantic onboarding](docs/studio.md) |
 | REST API | [API reference](docs/api_reference.md) |
 | MCP | [MCP server](docs/mcp_server.md) |
@@ -465,18 +466,20 @@ See the [evaluation guide](docs/nl2sql_evaluation.md) for benchmark commands and
 - [Contributing guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Code of conduct](CODE_OF_CONDUCT.md)
+- [Adopters & case studies](ADOPTERS.md)
 - [Changelog](CHANGELOG.md)
 - [Apache License 2.0](LICENSE)
 
-## Deployment and Security
+## Deployment, Governance & Compliance
 
-Studio binds locally and enforces same-origin requests. Analysis permits read-only
-SQL. REST/MCP serve controlled environments; local credentials belong in the
-ignored `.env`.
-
-- `QUERYFORGE_API_KEY`: enable REST/Gateway request authentication.
-- `DATABASE_ALLOWLIST` / `REPORT_ROOT_ALLOWLIST`: restrict data and report roots.
-- `REPORT_RETENTION_DAYS`: set report access lifetime; the default is 30 days.
+- **Operating model**: QueryForge is an **open-source, local-first, bring-your-own-key (BYOK)** software project. It does **not** operate a centralized hosted SaaS service, does not collect user telemetry or business data, and therefore does not involve public hosted-service ICP/algorithm filing.
+- **Maintainer & license**: Maintained by the QueryForge open-source maintainers (`lanerchenbuna`, `hengchuanxu1@gmail.com`) under the [Apache License 2.0](LICENSE). Official repository and documentation live on [GitHub](https://github.com/lanerchenbuna/QueryForge).
+- **Data residency & model routing**: Database files, query execution, run state, and artifacts remain strictly on the user's local machine or private network. Only prompt context (schema metadata and user questions—never bulk table rows) is sent to the LLM provider configured in `.env` (OpenAI, Anthropic, Gemini, DeepSeek, Qwen, GLM), subject to that provider's service region and compliance terms.
+- **Verified scale & boundaries**: Offline CI verifies synthetic datasets up to 15 tables / 370,762 rows (`anime_streaming`, 86 semantic contract checks) alongside `retail_orders` and `support_tickets`. See [Model specs, runtime limits & verified scale](docs/runtime_limits.md) for token caps, concurrency limits, and engine guidance, and [ADOPTERS.md](ADOPTERS.md) to submit real-world case studies.
+- **Transport hardening**: Studio binds locally and enforces same-origin requests; analysis permits read-only SQL. For controlled REST/MCP deployments, keep secrets in the gitignored `.env` and configure:
+  - `QUERYFORGE_API_KEY`: enable REST/Gateway request authentication.
+  - `DATABASE_ALLOWLIST` / `REPORT_ROOT_ALLOWLIST`: restrict data and report roots.
+  - `REPORT_RETENTION_DAYS`: set report access lifetime; the default is 30 days.
 
 SSE disconnects cancel cooperatively at execution boundaries. Domain history
 preserves its original data version. See [configuration](docs/configuration.md).

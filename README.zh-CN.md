@@ -12,9 +12,9 @@
 [English](README.md) · [快速开始](#快速开始) · [系统架构](#系统架构) · [项目文档](#项目文档)
 
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-只读执行-003B57?logo=sqlite&logoColor=white)
+![Dialects](https://img.shields.io/badge/SQL-SQLite%20%7C%20DuckDB%20%7C%20PostgreSQL-003B57)
 ![SQLGlot](https://img.shields.io/badge/SQL%20治理-SQLGlot-6B4FBB)
-![Tests](https://img.shields.io/badge/tests-1080%20passed%2C%2025%20skipped-2EA44F)
+![Tests](https://img.shields.io/badge/tests-1115%20passed%2C%2025%20skipped-2EA44F)
 ![Offline acceptance](https://img.shields.io/badge/acceptance-13%2F13-7C3AED)
 ![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)
 
@@ -429,6 +429,7 @@ make web-check        # Studio lint、类型、构建与测试
 | --- | --- |
 | 系统架构 | [Agent Team 架构](docs/agent_team_architecture.md) |
 | 配置 | [配置参考](docs/configuration.md) |
+| 模型规格与上限 | [模型规格、并发限流与已验证规模](docs/runtime_limits.md) |
 | Studio | [可视化工作台与语义数据接入](docs/studio.md) |
 | REST API | [API 参考](docs/api_reference.md) |
 | MCP | [MCP Server](docs/mcp_server.md) |
@@ -445,17 +446,20 @@ make web-check        # Studio lint、类型、构建与测试
 - [贡献指南](CONTRIBUTING.md)
 - [安全策略](SECURITY.md)
 - [行为准则](CODE_OF_CONDUCT.md)
+- [早期试用与案例登记](ADOPTERS.md)
 - [变更记录](CHANGELOG.md)
 - [Apache-2.0 许可证](LICENSE)
 
-## 部署与安全
+## 部署边界与合规声明
 
-Studio 监听本地地址并限制同源请求；普通分析仅允许只读 SQL。REST/MCP 用于受控环境，
-本地密钥放在被忽略的 `.env` 中。
-
-- `QUERYFORGE_API_KEY`：启用 REST/Gateway 请求认证。
-- `DATABASE_ALLOWLIST` / `REPORT_ROOT_ALLOWLIST`：限制数据和报告目录。
-- `REPORT_RETENTION_DAYS`：设置报告访问有效期，默认30天。
+- **项目形态**：QueryForge 是**开源、本地优先（Local-first）、自带密钥（BYOK）**的分析工具，**不运营中心化公网 SaaS 托管服务**，不收集用户业务数据，因此不涉及公网 SaaS 的 ICP/算法备案。
+- **维护主体与协议**：由 QueryForge 开源维护者（`lanerchenbuna`，`hengchuanxu1@gmail.com`）在 [Apache-2.0 许可证](LICENSE) 下维护，官方代码库与文档托管于 [GitHub](https://github.com/lanerchenbuna/QueryForge)。
+- **数据驻留与服务地域**：数据库文件、SQL 执行、运行状态与产物全部留在用户本机或私有内网；仅 Prompt 上下文（表结构元信息与用户问题，不含明细表全量数据）按用户在 `.env` 中自行选择的 LLM Provider（OpenAI / Anthropic / Gemini / DeepSeek / Qwen / GLM）所属服务地域与合规策略路由。
+- **已验证规模与适用边界**：离线验收持续覆盖 3 个合成参考业务域（最大 `anime_streaming` 为 15 张表、370,762 行、86 项语义契约检查，辅以 `retail_orders` 与 `support_tickets`）。详细的默认模型上下文窗口、Token 预算、并发与超时上限见 [模型规格、并发限流与已验证规模](docs/runtime_limits.md)；真实团队试用与脱敏案例欢迎通过 [ADOPTERS.md](ADOPTERS.md) 提交。
+- **传输与接口加固**：Studio 监听本地地址并限制同源请求；普通分析仅允许只读 SQL。REST/MCP 用于受控环境，本地密钥放在被忽略的 `.env` 中：
+  - `QUERYFORGE_API_KEY`：启用 REST/Gateway 请求认证。
+  - `DATABASE_ALLOWLIST` / `REPORT_ROOT_ALLOWLIST`：限制数据和报告目录。
+  - `REPORT_RETENTION_DAYS`：设置报告访问有效期，默认 30 天。
 
 SSE 客户端断开后在执行边界协作式取消；域内历史快照绑定原数据版本。部署配置见
 [配置参考](docs/configuration.md)。
@@ -468,4 +472,4 @@ SSE 客户端断开后在执行边界协作式取消；域内历史快照绑定�
 - 数仓 Catalog 集成
 - 跨 Provider 的用量与成本核算
 
-选择 Repository License 后即可正式开放外部贡献和设计讨论。
+欢迎在 [Apache-2.0 许可证](LICENSE) 下参与贡献和设计讨论。
