@@ -1,11 +1,14 @@
 [project]
 name = "queryforge"
 dynamic = ["version"]
-description = "A governed AI data analytics and NL2SQL platform for SQLite"
+description = "A governed AI data analytics and NL2SQL platform for SQLite, DuckDB, and PostgreSQL"
 readme = "README.md"
 license = {file = "LICENSE"}
+maintainers = [
+    {name = "lanerchenbuna", email = "hengchuanxu1@gmail.com"},
+]
 requires-python = ">=3.11"
-keywords = ["ai", "analytics", "data-agent", "nl2sql", "semantic-layer", "sqlite"]
+keywords = ["ai", "analytics", "data-agent", "nl2sql", "semantic-layer", "sqlite", "duckdb", "postgresql"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -58,6 +61,12 @@ all = [
     "pyarrow>=17,<20",
     "python-multipart>=0.0.18,<1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/lanerchenbuna/QueryForge"
+Repository = "https://github.com/lanerchenbuna/QueryForge"
+Documentation = "https://github.com/lanerchenbuna/QueryForge/tree/main/docs"
+Issues = "https://github.com/lanerchenbuna/QueryForge/issues"
 
 [project.scripts]
 queryforge = "queryforge.cli:main"

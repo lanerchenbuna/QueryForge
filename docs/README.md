@@ -6,6 +6,7 @@ Use the guides below for your next task.
 ## Start Here
 
 - [Configuration](configuration.md) — environment variables, providers, paths
+- [Model specs, runtime limits & verified scale](runtime_limits.md) — default models, token/concurrency budgets, dataset scale boundaries
 - [QueryForge Studio](studio.md) — the web UI: connect a dataset, review semantics, analyse
 - [REST API](api_reference.md) — HTTP endpoints
 - [MCP server](mcp_server.md) — expose QueryForge to an MCP client as tools
