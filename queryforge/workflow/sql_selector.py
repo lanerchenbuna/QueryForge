@@ -182,8 +182,8 @@ class SQLSelector:
             evaluation["semantic_validation"] = (
                 validation.model_dump() if validation is not None else None
             )
-            if validation is not None and validation.status == "violation":
-                evaluation["rejection_reason"] = validation.error_message()
+            if validation is not None and validation.status != "passed":
+                evaluation["rejection_reason"] = validation.summary()
                 return evaluation
             if self.cancel_check and self.cancel_check():
                 evaluation["rejection_reason"] = "Candidate selection cancelled."

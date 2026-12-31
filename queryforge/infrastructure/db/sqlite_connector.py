@@ -93,14 +93,42 @@ class SQLiteConnector:
             raise SQLiteConnectorError(
                 f"Could not inspect foreign keys for {table_name!r}: {exc}"
             ) from exc
-        foreign_keys = [
-            ForeignKeyReference(
-                column=str(row[3]),
-                referenced_table=str(row[2]),
-                referenced_column=str(row[4]),
+        foreign_keys: list[ForeignKeyReference] = []
+        target_pk_cache: dict[str, list[str]] = {}
+        for row in foreign_key_rows:
+            ref_table = str(row[2])
+            ref_col_raw = row[4]
+            if ref_col_raw is not None:
+                ref_col = str(ref_col_raw)
+            else:
+                if ref_table not in target_pk_cache:
+                    quoted_ref = self._quote_identifier(ref_table)
+                    try:
+                        ref_rows = self._connection.execute(
+                            f"PRAGMA table_info({quoted_ref})"
+                        ).fetchall()
+                    except sqlite3.Error:
+                        ref_rows = []
+                    target_pk_cache[ref_table] = [
+                        str(r[1])
+                        for r in sorted(ref_rows, key=lambda r: int(r[5] or 0))
+                        if int(r[5] or 0) > 0
+                    ]
+                pk_cols = target_pk_cache[ref_table]
+                seq = int(row[1] or 0)
+                if 0 <= seq < len(pk_cols):
+                    ref_col = pk_cols[seq]
+                elif len(pk_cols) == 1:
+                    ref_col = pk_cols[0]
+                else:
+                    continue
+            foreign_keys.append(
+                ForeignKeyReference(
+                    column=str(row[3]),
+                    referenced_table=ref_table,
+                    referenced_column=ref_col,
+                )
             )
-            for row in foreign_key_rows
-        ]
         return TableSchema(
             table_name=table_name,
             columns=columns,

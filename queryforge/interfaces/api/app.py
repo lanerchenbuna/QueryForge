@@ -257,7 +257,10 @@ def create_app(service: AgentService | None = None):
         ``/ask``.
         """
 
-        planner = AnalysisPlannerService(config_loader=agent_service.config_loader)
+        planner = AnalysisPlannerService(
+            config_loader=agent_service.config_loader,
+            today_provider=getattr(agent_service, "today_provider", None),
+        )
         from queryforge.application.options import AgentOptions
         from queryforge.interfaces.transport_security import validate_transport_options
         call(lambda: validate_transport_options(agent_service.config_loader(), AgentOptions(

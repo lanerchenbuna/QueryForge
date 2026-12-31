@@ -86,6 +86,11 @@ class QualityGateEvaluator:
             "phase": phase,
             "reason": reason,
             "clarification": self._clarifications(blocked_artifacts),
+            **({"analysis_request": context.analysis_request.model_dump(mode="json")}
+               if context.analysis_request else {}),
+            **({"semantic_validation": {**context.task_context["semantic_validation"], "verified": False}}
+               if context.task_context.get("semantic_validation", {}).get("status") in {"unsupported", "violation"}
+               else {}),
         }
 
     def documents(self, state: TaskState) -> list[dict[str, Any]]:

@@ -223,6 +223,14 @@ class ReflectiveWorkflow:
         if getattr(self.context, "final_output", None) is not None:
             assert self.context.final_output is not None
             return self.context.final_output
+        request = getattr(self.context, "analysis_request", None)
+        if request is not None and request.is_blocked:
+            self.context.final_output = {
+                "status": "needs_clarification", "question": self.context.task.question,
+                "analysis_request": request.model_dump(mode="json"),
+                "clarification_reasons": request.unresolved_questions,
+            }
+            return self.context.final_output
         # Candidate strategy. Exactly one SQL producer runs per attempt, and the
         # precedence is deliberate:
         #

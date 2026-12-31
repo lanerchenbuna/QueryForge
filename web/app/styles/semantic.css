@@ -359,8 +359,8 @@
 
 .graph-domain {
   position: absolute;
-  color: var(--border);
-  letter-spacing: 0.13em;
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
 
   font: var(--caption-3);
   font-family: var(--font-mono);
@@ -734,15 +734,15 @@
 
 .metric-function {
   display: grid;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   place-items: center;
-  border: 1px solid var(--surface-selected);
-  border-radius: var(--radius-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
   background: var(--surface-selected);
   color: var(--action-primary);
-  font-family: Georgia, serif;
-  font-style: italic;
+  font-family: var(--font-mono);
+  font-style: normal;
 }
 
 .metric-definition-top h3 {

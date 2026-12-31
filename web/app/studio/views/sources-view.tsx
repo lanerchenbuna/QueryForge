@@ -67,7 +67,7 @@ export function SourcesView({
               <span className="check-mark">✓</span>
               <span>
                 <strong>Semantic model published</strong>
-                <small>15 entities · 11 metrics · 82/82 checks</small>
+                <small>15 entities · 11 metrics · 86/86 checks</small>
               </span>
               <button onClick={openSemantic}>Inspect →</button>
             </div>

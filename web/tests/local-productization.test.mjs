@@ -95,3 +95,107 @@ test("normalizeQueryResult preserves live provenance and rejects rowless payload
   assert.equal(failed.status, "failed");
   assert.deepEqual(failed.rows, []);
 });
+
+const {
+  readDiagnosis,
+  chartSeries,
+  chartableMetrics,
+  verificationBadge,
+} = await import(await load(new URL("../app/lib/change-diagnosis.ts", import.meta.url)));
+const { buildTrustTrace } = await import(await load(new URL("../app/lib/trust-trace.ts", import.meta.url)));
+const { initialStreamState } = await import(await load(new URL("../app/lib/run-stream.ts", import.meta.url)));
+const { streamQueryResult } = await import(await load(new URL("../app/studio/query-runtime.ts", import.meta.url)));
+
+function monthlyResult() {
+  return {
+    status: "success", run_id: "retail-change",
+    analysis_request: { intent: "diagnose" },
+    columns: ["month", "channel", "net_revenue"], rows: [["2024-03", "Web", 3315.24]],
+    evidence: [
+      { evidence_id: "e1", kind: "period_comparison", payload: { delta: -1280.05 } },
+      { evidence_id: "e2", kind: "metric_totals", payload: { sql: "SELECT 1" } },
+    ],
+    answer: { diagnosis: {
+      metric: "net_revenue", premise_confirmed: false, current_is_anomaly: null,
+      period_completeness: "unverified", evidence_ids: ["e1", "e2"],
+      comparison: { baseline: 12071.96, current: 10791.91, delta: -1280.05, percent_change: -10.60 },
+      findings: [{ kind: "comparison", statement: "Revenue fell.", evidence_ids: ["e1", "e2"] }],
+    } },
+    final_answer: { status: "success", assumptions: ["Compare with February."] },
+  };
+}
+
+test("monthly change uses the same citations for live requests, streams and trust trace", () => {
+  const payload = monthlyResult();
+  const normal = normalizeQueryResult(payload);
+  const streamed = streamQueryResult({
+    ...initialStreamState(),
+    terminal: { result: payload, outcome: "success", runId: payload.run_id },
+    framesReceived: 1, status: "finished", outcome: "success",
+  });
+  assert.equal(normal.status, "success");
+  assert.equal(streamed.status, "success");
+  const diagnosis = readDiagnosis(normal.output);
+  assert.deepEqual(readDiagnosis(streamed.output), diagnosis);
+  assert.equal(diagnosis.directionConflict, true);
+  assert.equal(diagnosis.anomaly, null);
+  assert.equal(diagnosis.coverage, "Unverified");
+  assert.equal(diagnosis.delta, -1280.05);
+  assert.deepEqual(diagnosis.findings[0].refs, ["e1", "e2"]);
+  assert.equal(diagnosis.sources[1].payload.sql, "SELECT 1");
+  assert.ok(buildTrustTrace(normal.output).rows.some(row => row.evidence && row.value === "e1"));
+});
+
+test("missing, duplicate and dangling evidence cannot render a successful diagnosis", () => {
+  for (const corrupt of [
+    p => p.evidence.pop(),
+    p => p.evidence.push(p.evidence[0]),
+    p => p.answer.diagnosis.findings[0].evidence_ids.push("unknown"),
+    p => { p.final_answer.status = "partial"; },
+    p => { p.answer = null; },
+  ]) {
+    const payload = monthlyResult();
+    corrupt(payload);
+    const result = normalizeQueryResult(payload);
+    assert.equal(result.status, "blocked");
+    assert.deepEqual(result.rows, []);
+    assert.equal(readDiagnosis(result.output), null);
+  }
+});
+
+test("multi-dimensional chart uses the numeric metric and falls back to the table on ambiguity", () => {
+  const series = chartSeries(["region", "channel", "revenue"], [["Central", "App", 15507.87]]);
+  assert.deepEqual(series.points, [{ label: "Central / App", value: 15507.87 }]);
+  assert.equal(series.metric, "revenue");
+  assert.equal(chartSeries(["region", "channel"], [["Central", "App"]]), null);
+  assert.equal(chartSeries(["orders", "sales"], [[2, 30]]), null);
+  assert.equal(chartSeries(["month", "amount"], [["March", -2]]), null);
+
+  // Explicit metric selection excludes sibling numeric measures from category labels.
+  assert.deepEqual(
+    chartableMetrics(["genre", "watch_hours", "completion_rate"], [["Fantasy", 2148.6, 71.8]]),
+    ["watch_hours", "completion_rate"],
+  );
+  assert.deepEqual(chartableMetrics(["orders", "sales"], [[2, 30]]), []);
+  const selected = chartSeries(
+    ["genre", "watch_hours", "completion_rate"],
+    [["Fantasy", 2148.6, 71.8]],
+    "watch_hours",
+  );
+  assert.equal(selected.metric, "watch_hours");
+  assert.equal(selected.group, "genre");
+  assert.deepEqual(selected.points, [{ label: "Fantasy", value: 2148.6 }]);
+});
+
+test("verificationBadge separates semantic contract verification from unbound SQL policy checks", () => {
+  assert.equal(verificationBadge(null, "demo").label, "Sample walkthrough");
+  assert.equal(verificationBadge(monthlyResult(), "live").label, "Reconciled diagnosis");
+  assert.equal(
+    verificationBadge({ semantic_validation: { status: "passed", verified: true } }, "live").label,
+    "Semantic verified",
+  );
+  assert.equal(
+    verificationBadge({ semantic_validation: { status: "not_run", verified: false } }, "live").label,
+    "Policy checked · Unbound SQL",
+  );
+});

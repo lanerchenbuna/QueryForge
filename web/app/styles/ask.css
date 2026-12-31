@@ -629,8 +629,8 @@
 }
 
 .trust-section-label {
-  color: var(--border);
-  letter-spacing: 0.12em;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
 
   font: var(--caption-3);
 }
@@ -847,3 +847,178 @@
   font: var(--caption-5);
 }
 
+
+.change-diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-200);
+  margin-top: var(--spacing-200);
+  color: var(--text-secondary);
+  font: var(--body-6);
+  overflow-wrap: anywhere;
+}
+
+.diagnosis-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-100);
+}
+
+.change-diagnosis h2 {
+  margin: 0;
+  color: var(--text);
+  font: var(--title-2);
+  letter-spacing: -0.02em;
+}
+
+.change-diagnosis h3 {
+  margin: 0 0 var(--spacing-100);
+  color: var(--text);
+  font: var(--title-4);
+}
+
+.diagnosis-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-75);
+}
+
+.change-diagnosis .diagnosis-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-75);
+  border: 1px solid var(--border-warning);
+  border-radius: var(--radius-8);
+  background: var(--warning-subtle);
+  color: var(--text-warning);
+  padding: var(--spacing-100) var(--spacing-200);
+  font: var(--body-6);
+}
+
+.change-diagnosis .diagnosis-warning strong {
+  font: var(--body-4);
+}
+
+.diagnosis-kpis > div {
+  padding: var(--spacing-200);
+  border-radius: var(--radius-8);
+}
+
+.diagnosis-kpis strong {
+  font: var(--title-2);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.diagnosis-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-100);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.diagnosis-findings li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-50);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  background: var(--bg);
+  padding: var(--spacing-100) var(--spacing-200);
+}
+
+.diagnosis-findings li p {
+  margin: 0;
+  color: var(--text);
+  font: var(--body-6);
+}
+
+.finding-kind {
+  color: var(--text-muted);
+  font: var(--caption-4);
+  text-transform: capitalize;
+}
+
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  margin-inline: var(--spacing-25);
+  padding: 0 var(--spacing-50);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-4);
+  background: var(--surface-selected);
+  color: var(--text-accent);
+  text-decoration: none;
+  font: var(--caption-3);
+  font-family: var(--font-mono);
+  transition: background-color 300ms var(--motion-curve), border-color 300ms var(--motion-curve);
+}
+
+.citation-chip:hover {
+  border-color: var(--action-primary);
+  background: var(--surface-hover);
+}
+
+.diagnosis-accordion {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  background: var(--bg);
+  padding: var(--spacing-100) var(--spacing-200);
+  scroll-margin-top: var(--spacing-900);
+}
+
+.diagnosis-accordion + .diagnosis-accordion {
+  margin-top: var(--spacing-75);
+}
+
+.diagnosis-accordion summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-75);
+  cursor: pointer;
+  color: var(--text);
+  font: var(--title-4);
+}
+
+.diagnosis-accordion summary code {
+  margin-left: auto;
+  color: var(--text-muted);
+  font: var(--caption-5);
+  font-family: var(--font-mono);
+}
+
+.diagnosis-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-75);
+  margin-top: var(--spacing-100);
+}
+
+.diagnosis-notes p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--body-6);
+}
+
+.change-diagnosis pre {
+  margin: var(--spacing-100) 0 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-6);
+  background: var(--surface);
+  max-height: 280px;
+  overflow: auto;
+  padding: var(--spacing-100);
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+  font: var(--caption-5);
+  font-family: var(--font-mono);
+}

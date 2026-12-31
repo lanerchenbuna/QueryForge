@@ -25,6 +25,34 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 
+export function BrandLogo({ size = 24 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+      className="brand-logo-svg"
+    >
+      <path
+        d="M 44.2 36.4 A 13.5 13.5 0 1 0 36.4 44.2"
+        stroke="currentColor"
+        strokeWidth="5.2"
+        strokeLinecap="round"
+      />
+      <circle cx="31" cy="31" r="3.4" className="brand-logo-accent" fill="currentColor" />
+      <path
+        d="M 35.4 35.4 L 48.4 48.4"
+        className="brand-logo-accent"
+        stroke="currentColor"
+        strokeWidth="5.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function cn(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(" ");
 }

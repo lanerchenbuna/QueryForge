@@ -137,8 +137,8 @@ export function SemanticView({
 
       <div className="semantic-health-strip">
         <div className="health-score-mini">
-          <strong>82</strong>
-          <span>/82</span>
+          <strong>86</strong>
+          <span>/86</span>
         </div>
         <div>
           <strong>Semantic contract healthy</strong>
@@ -493,7 +493,7 @@ export function SemanticView({
         <div className="join-paths-panel">
           <div className="join-paths-intro">
             <div>
-              <span className="panel-kicker">FAN-OUT CONTROL</span>
+              <span className="panel-kicker">Cardinality safety</span>
               <h2>Only reviewed paths reach SQL generation</h2>
               <p>
                 Each path declares its hop sequence and cardinality so the agent

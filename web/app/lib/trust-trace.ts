@@ -6,6 +6,7 @@
  * the Studio never shows a fixed score or a fabricated verdict.
  */
 
+import { readDiagnosis } from "./change-diagnosis";
 import type { Provenance } from "./run-status";
 
 export interface TrustTraceRow {
@@ -82,6 +83,17 @@ export function buildTrustTrace(
     };
   }
 
+  const diagnosis = readDiagnosis(output);
+  if (diagnosis) {
+    return { rows: [
+      { label: "Governed metric", value: diagnosis.metric, evidence: true },
+      { label: "Period coverage", value: diagnosis.coverage, evidence: true },
+      ...diagnosis.sources.map(({ id, kind }, index) => ({
+        label: "[" + (index + 1) + "] " + kind.replaceAll("_", " "),
+        value: id, evidence: true,
+      })),
+    ] };
+  }
   const rows: TrustTraceRow[] = [];
 
   const sql = asText(output.sql);

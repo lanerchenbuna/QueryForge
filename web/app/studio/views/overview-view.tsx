@@ -1,6 +1,82 @@
+import { useEffect, useRef, useState } from "react";
 import { EXAMPLE_QUESTIONS } from "../sample-catalog";
 import { cn, Icon, MetricCard } from "../shared-ui";
 import type { ConnectionState, DataDomain, RunRecord } from "../types";
+
+const TAGLINE_LINES = [
+  "Every metric is proved against its semantic contract",
+  "before a single number reaches your decision",
+];
+
+const TAGLINE_WORDS = TAGLINE_LINES.flatMap((line, lineIndex) =>
+  line.split(" ").map((word, wordIndex, arr) => ({
+    word,
+    breakAfter: lineIndex === 0 && wordIndex === arr.length - 1,
+  })),
+);
+
+function TaglineReveal() {
+  const containerRef = useRef<HTMLElement | null>(null);
+  const [activeWords, setActiveWords] = useState(0);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (
+      !node ||
+      (typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    ) {
+      return;
+    }
+    let frameId = 0;
+    const timerIds: number[] = [];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        frameId = window.requestAnimationFrame(() => {
+          TAGLINE_WORDS.forEach((_, idx) => {
+            const id = window.setTimeout(() => {
+              setActiveWords((prev) => Math.max(prev, idx + 1));
+            }, idx * 42);
+            timerIds.push(id);
+          });
+        });
+      },
+      { threshold: 0.25 },
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (frameId) window.cancelAnimationFrame(frameId);
+      timerIds.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  return (
+    <section
+      ref={containerRef}
+      className="tagline-reveal-section"
+      aria-label="Governance promise"
+    >
+      <p className="tagline-reveal-copy">
+        {TAGLINE_WORDS.map(({ word, breakAfter }, index) => (
+          <span key={`${word}-${index}`}>
+            <span
+              className={cn(
+                "tagline-word",
+                index < activeWords && "is-revealed",
+              )}
+            >
+              {word}
+            </span>
+            {breakAfter ? <br /> : " "}
+          </span>
+        ))}
+      </p>
+    </section>
+  );
+}
 
 export function OverviewView({
   domain,
@@ -32,14 +108,14 @@ export function OverviewView({
           <div className="hero-copy">
             <div className="eyebrow">
               <span className="pulse-dot" />
-              ACTIVE DATA DOMAIN
+              Active data domain
             </div>
             <h1>
               {domain.name}
-              <span>Build its trusted analytical language.</span>
+              <span>Build its trusted analytical language</span>
             </h1>
             <p>
-              This domain is isolated from every other business context.
+              This domain is isolated from every other business context.{" "}
               {domain.status === "ready"
                 ? "Its published data and semantic contract are ready for governed analysis."
                 : "Complete the source and semantic contract steps to activate governed analysis."}
@@ -50,16 +126,16 @@ export function OverviewView({
                 onClick={domain.status === "ready" ? openAsk : openSources}
               >
                 {domain.status === "ready"
-                  ? "Ask & Analyze →"
+                  ? "Open Ask & Analyze →"
                   : "Add domain data →"}
               </button>
               <button className="secondary-button" onClick={openSemantic}>
-                Open semantic studio
+                Open Semantic Studio
               </button>
             </div>
           </div>
           <div className="domain-readiness">
-            <span className="panel-kicker">ACTIVATION PATH</span>
+            <span className="panel-kicker">Activation path</span>
             {[
               ["Data domain created", true],
               ["Source profiled", domain.sourceCount > 0],
@@ -114,18 +190,17 @@ export function OverviewView({
         <section className="panel domain-empty-panel">
           <span className="domain-card-icon">D</span>
           <div>
-            <span className="panel-kicker">NEXT BEST ACTION</span>
+            <span className="panel-kicker">Next step</span>
             <h2>
               {domain.status === "ready"
                 ? "Ask a governed question"
                 : domain.sourceCount
                   ? "Finish the semantic contract"
-                  : "Upload the first domain-owned source"}
+                  : "Upload the first domain source"}
             </h2>
             <p>
-              QueryForge will profile physical structure, propose a semantic
-              draft, require an owner review, and publish data plus meaning
-              atomically.
+              QueryForge profiles physical structure, proposes a semantic draft,
+              requires owner review, and publishes data plus meaning atomically.
             </p>
           </div>
           <button
@@ -151,7 +226,7 @@ export function OverviewView({
         <div className="hero-copy">
           <div className="eyebrow">
             <span className="pulse-dot" />
-            SEMANTIC LAYER ONLINE
+            Semantic layer online
           </div>
           <h1>
             Turn your data into trusted answers
@@ -197,13 +272,13 @@ export function OverviewView({
           <div className="orbit-ring ring-one" />
           <div className="orbit-ring ring-two" />
           <div className="orbit-core">
-            <span>82</span>
+            <span>86</span>
             <small>contracts</small>
           </div>
           <span className="orbit-node node-a">SQL</span>
           <span className="orbit-node node-b">METRIC</span>
           <span className="orbit-node node-c">POLICY</span>
-          <span className="orbit-node node-d">QA</span>
+          <span className="orbit-node node-d">EVIDENCE</span>
         </div>
       </section>
 
@@ -212,7 +287,7 @@ export function OverviewView({
           label="Queryable records"
           value="370,762"
           detail="15 governed tables"
-          trend="+100% synthetic"
+          trend="Read only SQLite"
           icon="▦"
           onClick={openSources}
         />
@@ -227,14 +302,14 @@ export function OverviewView({
         <MetricCard
           label="Business metrics"
           value="11"
-          detail="6 analytical domains"
+          detail="6 analytical areas"
           trend="100% owned"
           icon="ƒ"
           onClick={openSemantic}
         />
         <MetricCard
           label="Contract health"
-          value="82/82"
+          value="86/86"
           detail="0 blocking failures"
           trend="No drift"
           icon="✓"
@@ -242,11 +317,13 @@ export function OverviewView({
         />
       </section>
 
+      <TaglineReveal />
+
       <section className="overview-grid">
         <div className="panel engagement-panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">ENGAGEMENT</span>
+              <span className="panel-kicker">Engagement</span>
               <h2>Watch hours by genre</h2>
             </div>
             <div className="segmented small">
@@ -292,7 +369,7 @@ export function OverviewView({
         <div className="panel contract-panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">GOVERNANCE</span>
+              <span className="panel-kicker">Governance</span>
               <h2>Semantic contract</h2>
             </div>
             <button className="text-button" onClick={openSemantic}>
@@ -314,7 +391,7 @@ export function OverviewView({
               ["Metric definitions", "11 / 11"],
               ["Relationship integrity", "30 / 30"],
               ["Governed Join Paths", "7 / 7"],
-              ["Quality & ownership", "34 / 34"],
+              ["Quality & ownership", "38 / 38"],
             ].map(([label, value]) => (
               <div key={label}>
                 <span className="check-mark">✓</span>
@@ -324,8 +401,8 @@ export function OverviewView({
             ))}
           </div>
           <div className="contract-footer">
-            <span>Last validated 4 minutes ago</span>
-            <span className="status-pill success">NO DRIFT</span>
+            <span>Validated against published baseline</span>
+            <span className="status-pill success">No drift</span>
           </div>
         </div>
       </section>
@@ -334,7 +411,7 @@ export function OverviewView({
         <div className="panel recent-panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">RECENT ACTIVITY</span>
+              <span className="panel-kicker">Recent activity</span>
               <h2>Governed runs</h2>
             </div>
             <button className="text-button" onClick={openRuns}>
@@ -375,7 +452,7 @@ export function OverviewView({
         <div className="panel platform-panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">RUNTIME</span>
+              <span className="panel-kicker">Runtime</span>
               <h2>Platform health</h2>
             </div>
             <span
@@ -384,18 +461,18 @@ export function OverviewView({
                 connection === "live" ? "success" : "neutral",
               )}
             >
-              {connection === "live" ? "LIVE" : "DEMO"}
+              {connection === "live" ? "Live" : "Demo"}
             </span>
           </div>
           <div className="runtime-stack">
             {[
-              ["Semantic layer", "Healthy", "82 checks"],
-              ["SQL policy", "Enforced", "Read-only"],
-              ["Data freshness", "Current", "4 min ago"],
+              ["Semantic layer", "Healthy", "86 checks"],
+              ["SQL policy", "Enforced", "Read only"],
+              ["Data freshness", "Verified", "Baseline synced"],
               [
                 "Model gateway",
                 connection === "live" ? "Connected" : "Demo",
-                "Auto",
+                "Auto routing",
               ],
             ].map(([label, value, detail]) => (
               <div className="runtime-row" key={label}>

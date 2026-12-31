@@ -31,7 +31,16 @@ class PlanOutputNode(Node):
                 context.sql_policy_decisions.append(policy_violation)
             return self.failure(f"SQL policy preflight failed: {exc}")
         context.sql_policy_decisions.append(decision)
+        from queryforge.domain.semantic import SemanticSQLValidator
+
+        validator = SemanticSQLValidator.for_context(context)
+        if validator is not None:
+            result = validator.validate(context.sql_context.sql)
+            context.task_context["semantic_validation"] = result.model_dump()
+            if result.status != "passed":
+                return self.failure(result.summary())
         context.final_output = {
+            "analysis_request": context.analysis_request.model_dump(mode="json") if context.analysis_request else None,
             "status": "planned",
             "run_id": context.run_id,
             "question": context.task.question,

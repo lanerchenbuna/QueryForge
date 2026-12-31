@@ -129,11 +129,10 @@ pre {
 .sidebar-section-label,
 .conversation-label {
   margin: var(--spacing-400) var(--spacing-100) var(--spacing-75);
-  color: var(--border);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
 
-  font: var(--caption-3);
+  font: var(--caption-4);
 }
 
 .primary-nav {

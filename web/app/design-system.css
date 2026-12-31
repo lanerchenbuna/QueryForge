@@ -1,4 +1,4 @@
-/* Shared foundations: palette → semantic roles → components. */
+/* Shared foundations: Layer 1 Core Colors -> Layer 2 Color System -> Typography, Spacing, Radius & Motion */
 @font-face { font-family: "Geist"; font-style: normal; font-weight: 400; font-display: swap; src: url("../node_modules/@fontsource/geist/files/geist-latin-400-normal.woff2") format("woff2"); }
 @font-face { font-family: "Geist"; font-style: normal; font-weight: 500; font-display: swap; src: url("../node_modules/@fontsource/geist/files/geist-latin-500-normal.woff2") format("woff2"); }
 @font-face { font-family: "Geist"; font-style: normal; font-weight: 600; font-display: swap; src: url("../node_modules/@fontsource/geist/files/geist-latin-600-normal.woff2") format("woff2"); }
@@ -6,40 +6,78 @@
 @font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("../node_modules/@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2") format("woff2"); }
 
 :root {
-  --core-neutral-00: #ffffff;
-  --core-neutral-50: #f6f7f6;
-  --core-neutral-100: #eceeec;
-  --core-neutral-200: #d8ddd9;
-  --core-neutral-300: #bfc8c2;
-  --core-neutral-400: #a6b0a9;
-  --core-neutral-450: #9b9b9b;
-  --core-neutral-500: #7b857e;
-  --core-neutral-600: #626b65;
-  --core-neutral-650: #666666;
-  --core-neutral-700: #465149;
-  --core-neutral-750: #313131;
-  --core-neutral-800: #272727;
-  --core-neutral-850: #1f1f1f;
-  --core-neutral-870: #181818;
-  --core-neutral-1000: #000000;
-  --core-primary-50: #edf5ef;
-  --core-primary-100: #dcebe1;
-  --core-primary-200: #c5ddce;
-  --core-primary-300: #acd1bb;
-  --core-primary-400: #91bda2;
-  --core-primary-500: #76a68a;
-  --core-primary-600: #568468;
-  --core-primary-700: #3f6c50;
-  --core-primary-800: #2e533d;
-  --core-primary-900: #203e2d;
-  --core-primary-1000: #172b20;
-  --core-red-100: #fbe8e7;
-  --core-red-300: #f1b1ac;
-  --core-red-700: #a13330;
-  --core-yellow-100: #faf0dd;
-  --core-yellow-300: #e7c38b;
-  --core-yellow-700: #825919;
+  /* Layer 1: Core Colors — pure architectural neutrals & <80% saturation brand accents */
+  --core-grayscale-00: #ffffff;
+  --core-grayscale-50: #f7f7f8;
+  --core-grayscale-100: #efeff1;
+  --core-grayscale-150: #e5e5ea;
+  --core-grayscale-200: #d1d1d6;
+  --core-grayscale-250: #c7c7cc;
+  --core-grayscale-300: #aeaeb2;
+  --core-grayscale-400: #9b9b9b;
+  --core-grayscale-450: #8e8e93;
+  --core-grayscale-500: #76767b;
+  --core-grayscale-600: #666666;
+  --core-grayscale-650: #525256;
+  --core-grayscale-700: #3d3d40;
+  --core-grayscale-750: #313131;
+  --core-grayscale-800: #272727;
+  --core-grayscale-850: #1f1f1f;
+  --core-grayscale-870: #181818;
+  --core-grayscale-950: #131209;
+  --core-grayscale-1000: #000000;
 
+  --core-grayscale-alpha-16: rgb(61 61 64 / 16%);
+  --core-grayscale-alpha-24: rgb(61 61 64 / 24%);
+  --core-grayscale-alpha-40: rgb(24 24 24 / 40%);
+  --core-grayscale-alpha-64: rgb(0 0 0 / 64%);
+  --core-grayscale-alpha-80: rgb(24 24 24 / 82%);
+
+  --core-primary-00: #f4faf6;
+  --core-primary-50: #eaf5ee;
+  --core-primary-100: #d6ebe0;
+  --core-primary-150: #c0e0cf;
+  --core-primary-200: #a6d3bb;
+  --core-primary-300: #86c3a3;
+  --core-primary-350: #72b793;
+  --core-primary-400: #5ea882;
+  --core-primary-500: #46926b;
+  --core-primary-600: #357856;
+  --core-primary-700: #285e43;
+  --core-primary-800: #1e4733;
+  --core-primary-850: #173828;
+  --core-primary-900: #112a1e;
+  --core-primary-950: #0c1d15;
+  --core-primary-1000: #07120d;
+
+  --core-green-50: #ecfaf1;
+  --core-green-100: #d3f3df;
+  --core-green-300: #7ad39c;
+  --core-green-400: #55c27f;
+  --core-green-500: #34a862;
+  --core-green-700: #1f6f3f;
+  --core-green-850: #143622;
+  --core-green-950: #0d2115;
+
+  --core-red-50: #fef1f0;
+  --core-red-100: #fde2e0;
+  --core-red-300: #f39c96;
+  --core-red-400: #ea7870;
+  --core-red-500: #d94e45;
+  --core-red-700: #a82f28;
+  --core-red-850: #381817;
+  --core-red-950: #241110;
+
+  --core-yellow-50: #fdf8eb;
+  --core-yellow-100: #faeed1;
+  --core-yellow-300: #e7be67;
+  --core-yellow-400: #daa842;
+  --core-yellow-500: #c28b22;
+  --core-yellow-700: #875d0e;
+  --core-yellow-850: #332711;
+  --core-yellow-950: #221a0c;
+
+  /* Fixed Spacing Scale — only these values */
   --spacing-0: 0px;
   --spacing-25: 2px;
   --spacing-50: 4px;
@@ -53,6 +91,8 @@
   --spacing-700: 64px;
   --spacing-800: 80px;
   --spacing-900: 96px;
+
+  /* Fixed Tailwind Corner Radius Scale */
   --radius-0: 0px;
   --radius-2: 2px;
   --radius-4: 4px;
@@ -62,88 +102,132 @@
   --radius-16: 16px;
   --radius-24: 24px;
   --radius-full: 9999px;
-  --font-sans: "Geist", system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  /* Typography — Single Sans Typeface + Monospace for Data/Code only, Zero Italics, Max Weight 600 */
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
   --heading-1: 600 60px/60px var(--font-sans);
   --heading-2: 600 48px/48px var(--font-sans);
   --heading-3: 600 36px/40px var(--font-sans);
   --heading-4: 600 30px/36px var(--font-sans);
   --heading-5: 600 24px/32px var(--font-sans);
   --heading-6: 600 20px/28px var(--font-sans);
+
   --title-1: 500 20px/28px var(--font-sans);
   --title-2: 500 18px/28px var(--font-sans);
   --title-3: 500 16px/24px var(--font-sans);
   --title-4: 500 14px/20px var(--font-sans);
   --title-5: 500 12px/16px var(--font-sans);
+
   --body-1: 600 16px/24px var(--font-sans);
   --body-2: 500 16px/24px var(--font-sans);
   --body-3: 400 16px/24px var(--font-sans);
   --body-4: 600 14px/20px var(--font-sans);
   --body-5: 500 14px/20px var(--font-sans);
   --body-6: 400 14px/20px var(--font-sans);
+
   --button-lg: 600 18px/28px var(--font-sans);
   --button-md: 600 16px/24px var(--font-sans);
   --button-sm: 600 14px/20px var(--font-sans);
   --button-xsm: 600 12px/16px var(--font-sans);
+
   --caption-1: 500 14px/20px var(--font-sans);
   --caption-2: 400 14px/20px var(--font-sans);
   --caption-3: 600 12px/16px var(--font-sans);
   --caption-4: 500 12px/16px var(--font-sans);
   --caption-5: 400 12px/16px var(--font-sans);
+
+  /* Motion — Weighted deceleration curve */
   --motion-curve: cubic-bezier(0.22, 1, 0.36, 1);
 
+  /* Layer 2: Color System — Dark Mode (Surfaces strictly in #000000 · #181818 · #1F1F1F · #272727 · #313131) */
   color-scheme: dark;
-  --bg: var(--core-neutral-870);
-  --bg-soft: var(--core-neutral-870);
-  --surface: var(--core-neutral-850);
-  --surface-raised: var(--core-neutral-800);
-  --surface-hover: var(--core-neutral-750);
-  --border: var(--core-neutral-500);
-  --border-subtle: var(--core-neutral-750);
-  --text: var(--core-neutral-50);
-  --text-secondary: var(--core-neutral-200);
-  --text-muted: var(--core-neutral-400);
+  --bg: var(--core-grayscale-870);
+  --bg-soft: var(--core-grayscale-870);
+  --surface: var(--core-grayscale-850);
+  --surface-raised: var(--core-grayscale-800);
+  --surface-hover: var(--core-grayscale-750);
+  --surface-selected: var(--core-grayscale-800);
+
+  --border-subtle: var(--core-grayscale-800);
+  --border: var(--core-grayscale-750);
+  --border-strong: var(--core-grayscale-650);
+
+  --text: var(--core-grayscale-50);
+  --text-secondary: var(--core-grayscale-200);
+  --text-tertiary: var(--core-grayscale-300);
+  --text-muted: var(--core-grayscale-450);
+
   --action-primary: var(--core-primary-300);
   --action-primary-hover: var(--core-primary-200);
-  --surface-selected: var(--core-neutral-800);
+  --action-primary-active: var(--core-primary-350);
   --action-text: var(--core-primary-1000);
+
   --text-accent: var(--core-primary-300);
-  --text-tertiary: var(--core-neutral-300);
+  --text-success: var(--core-green-300);
   --text-warning: var(--core-yellow-300);
   --text-error: var(--core-red-300);
-  --error-subtle: var(--core-neutral-800);
-  --warning-subtle: var(--core-neutral-800);
-  --overlay: rgb(0 0 0 / 64%);
-  --shadow: 0 24px 64px rgb(0 0 0 / 20%);
-  --heading-start: var(--core-neutral-00);
-  --heading-end: var(--core-neutral-450);
+
+  --success-subtle: var(--core-grayscale-800);
+  --warning-subtle: var(--core-grayscale-800);
+  --error-subtle: var(--core-grayscale-800);
+
+  --border-success: var(--core-primary-700);
+  --border-warning: var(--core-yellow-700);
+  --border-error: var(--core-red-700);
+
+  --overlay: var(--core-grayscale-alpha-64);
+  --topbar-surface: rgb(31 31 31 / 82%);
+  --shadow: 0 24px 64px rgb(0 0 0 / 36%);
+  --shadow-subtle: 0 8px 24px rgb(0 0 0 / 18%);
+  --heading-start: var(--core-grayscale-00);
+  --heading-end: var(--core-grayscale-400);
 }
 
 :root[data-theme="light"] {
+  /* Layer 2: Color System — Light Mode */
   color-scheme: light;
-  --bg: var(--core-neutral-50);
-  --bg-soft: var(--core-neutral-50);
-  --surface: var(--core-neutral-00);
-  --surface-raised: var(--core-neutral-100);
-  --surface-hover: var(--core-neutral-200);
-  --border: var(--core-neutral-500);
-  --border-subtle: var(--core-neutral-200);
-  --text: var(--core-neutral-870);
-  --text-secondary: var(--core-neutral-700);
-  --text-muted: var(--core-neutral-600);
-  --action-primary: var(--core-primary-800);
-  --action-primary-hover: var(--core-primary-900);
+  --bg: var(--core-grayscale-50);
+  --bg-soft: var(--core-grayscale-50);
+  --surface: var(--core-grayscale-00);
+  --surface-raised: var(--core-grayscale-100);
+  --surface-hover: var(--core-grayscale-150);
   --surface-selected: var(--core-primary-50);
-  --action-text: var(--core-neutral-00);
-  --text-accent: var(--core-primary-800);
-  --text-tertiary: var(--core-neutral-700);
+
+  --border-subtle: var(--core-grayscale-150);
+  --border: var(--core-grayscale-200);
+  --border-strong: var(--core-grayscale-300);
+
+  --text: var(--core-grayscale-870);
+  --text-secondary: var(--core-grayscale-700);
+  --text-tertiary: var(--core-grayscale-650);
+  --text-muted: var(--core-grayscale-600);
+
+  --action-primary: var(--core-primary-700);
+  --action-primary-hover: var(--core-primary-800);
+  --action-primary-active: var(--core-primary-850);
+  --action-text: var(--core-grayscale-00);
+
+  --text-accent: var(--core-primary-700);
+  --text-success: var(--core-green-700);
   --text-warning: var(--core-yellow-700);
   --text-error: var(--core-red-700);
-  --error-subtle: var(--core-red-100);
-  --warning-subtle: var(--core-yellow-100);
-  --shadow: 0 24px 64px rgb(0 0 0 / 8%);
-  --heading-start: var(--core-neutral-1000);
-  --heading-end: var(--core-neutral-650);
+
+  --success-subtle: var(--core-primary-50);
+  --warning-subtle: var(--core-yellow-50);
+  --error-subtle: var(--core-red-50);
+
+  --border-success: var(--core-primary-200);
+  --border-warning: var(--core-yellow-300);
+  --border-error: var(--core-red-300);
+
+  --overlay: rgb(24 24 24 / 36%);
+  --topbar-surface: rgb(255 255 255 / 84%);
+  --shadow: 0 24px 64px rgb(0 0 0 / 10%);
+  --shadow-subtle: 0 4px 16px rgb(0 0 0 / 4%);
+  --heading-start: var(--core-grayscale-1000);
+  --heading-end: var(--core-grayscale-600);
 }
 
 .heading-1 { font: var(--heading-1); }

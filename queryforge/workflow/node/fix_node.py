@@ -204,6 +204,9 @@ Rules:
 User question:
 {context.task.question}
 
+Governed analysis request. Preserve every constraint including filters, grain, ordering and output shape.
+{context.analysis_request.model_dump_json() if context.analysis_request else "No bound metric request."}
+
 Original SQL:
 {context.sql_context.sql}
 

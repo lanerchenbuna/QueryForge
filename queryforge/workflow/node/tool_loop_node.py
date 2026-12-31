@@ -238,6 +238,9 @@ Never use an action outside the allowlist.
 Question:
 {context.task.question}
 
+Governed analysis request. Preserve every constraint including filters, grain, ordering and output shape.
+{context.analysis_request.model_dump_json() if context.analysis_request else "No bound metric request."}
+
 Round:
 {round_number}/{self.max_rounds}
 
@@ -264,6 +267,13 @@ Observations:
                 "limit": self._bounded_limit(params.get("limit")),
             }
         elif action == "execute_sql_preview":
+            from queryforge.domain.semantic import SemanticSQLValidator
+
+            validator = SemanticSQLValidator.for_context(context)
+            if validator and context.analysis_request:
+                result = validator.validate(params.get("sql") or "")
+                if result.status != "passed":
+                    raise UnsafeSQLError(result.summary())
             params = {
                 "sql": params.get("sql"),
                 "limit": self._bounded_limit(params.get("limit")),

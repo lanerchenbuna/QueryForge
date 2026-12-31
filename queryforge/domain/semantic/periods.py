@@ -176,6 +176,8 @@ def comparison_context(context, baseline, grain, contract=None):
     if not context or not baseline or not grain:
         return context
     ranges = list(context.ranges)
+    if getattr(context, "comparison_ranges", None):
+        return context.model_copy(update={"ranges": ranges + context.comparison_ranges})
     for span in context.ranges:
         first, last = date.fromisoformat(span.start_date), date.fromisoformat(span.end_date)
         start, _ = period_bounds(baseline_day(period_bounds(first, grain, contract)[0], baseline, grain), grain, contract)

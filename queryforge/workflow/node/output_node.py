@@ -49,7 +49,12 @@ class OutputNode(Node):
         execution = context.execution_result
         if sql_context is None or execution is None:
             return self.failure("SQL generation or execution result is missing")
-        if self.history_store is not None:
+        if context.analysis_request and context.analysis_request.metric_ids:
+            verdict = context.task_context.get("semantic_validation") or {}
+            if context.analysis_request.is_blocked or verdict.get("status") != "passed":
+                return self.failure("Unverified governed request cannot be delivered")
+        gap = _result_gap(context)
+        if self.history_store is not None and not gap:
             try:
                 entry_id, inserted = self.history_store.add(
                     question=context.task.question,
@@ -86,7 +91,7 @@ class OutputNode(Node):
                 context.history_error = str(exc)
                 LOGGER.warning("history_write_failed error=%s", exc)
 
-        if self.vector_store is not None:
+        if self.vector_store is not None and not gap:
             try:
                 self.vector_store.add_documents(
                     [
@@ -106,9 +111,14 @@ class OutputNode(Node):
                 context.vector_kb_error = str(exc)
                 LOGGER.warning("vector_kb_write_failed error=%s", exc)
 
+        if gap:
+            context.task_context["final_answer"] = FinalAnswer(
+                question=context.task.question, status="partial", limitations=[gap],
+                review_required=True, degraded=True,
+            ).model_dump(mode="json")
         evidence_layer = self._evidence_layer(context)
         context.final_output = {
-            "status": "success",
+            "status": "partial" if gap else "success",
             "run_id": context.run_id,
             "question": context.task.question,
             "model_provider": context.selected_provider,
@@ -209,6 +219,7 @@ class OutputNode(Node):
             # question". It used to reach only a log line, so a run whose business
             # semantics were never checked was delivered exactly like one that
             # passed every check. `verified` states that difference explicitly.
+            "analysis_request": context.analysis_request.model_dump(mode="json") if context.analysis_request else None,
             "semantic_validation": _semantic_validation_summary(context),
             # Step 12 evidence layer: every key number traceable to its source.
             "evidence": evidence_layer["evidence"],
@@ -321,12 +332,13 @@ class OutputNode(Node):
     def _result_evidence(self, context: Context, execution: Any, sql_context: Any) -> Evidence:
         """Seed the run's own result as evidence so numbers are traceable."""
         task_context = context.task_context if isinstance(context.task_context, dict) else {}
-        request = task_context.get("analysis_request")
-        request = request if isinstance(request, dict) else {}
-        grain = (
-            request.get("time_grain")
-            or detect_time_grain(context.task.question)
+        request = (
+            context.analysis_request.model_dump(mode="json")
+            if context.analysis_request else task_context.get("analysis_request")
         )
+        request = request if isinstance(request, dict) else {}
+        grain = (context.analysis_request.time_grain if context.analysis_request
+                 else request.get("time_grain") or detect_time_grain(context.task.question))
         returned = len(execution.rows)
         completeness = (
             COMPLETENESS_COMPLETE
@@ -360,6 +372,27 @@ class OutputNode(Node):
             method=method,
             kind=KIND_SQL_RESULT,
         )
+
+
+def _result_gap(context: Context) -> str | None:
+    request = context.analysis_request
+    result = context.execution_result
+    if not request or not request.metric_ids or result is None:
+        return None
+    if not result.rows:
+        return "No rows for the requested metric population."
+    verdict = context.task_context.get("semantic_validation") or {}
+    cap = verdict.get("evidence", {}).get("row_cap")
+    if (result.truncated or (request.top_n and len(result.rows) > request.top_n)
+            or (cap and not request.top_n and len(result.rows) >= cap)):
+        return "The execution row bound prevents a complete answer."
+    positions = verdict.get("evidence", {}).get("measure_indices", [])
+    if not positions and not request.label_only:
+        positions = [i for i, column in enumerate(result.columns) if column in request.metric_ids]
+    if any(all(value is None for value in row) or any(i >= len(row) or row[i] is None for i in positions)
+           for row in result.rows):
+        return "No metric value for the requested population."
+    return None
 
 
 def _has_result_evidence(store: EvidenceStore, sql: str) -> bool:
@@ -433,7 +466,7 @@ def _compose_answer(
         columns = list(execution.columns or [])
         row_count = int(execution.row_count or 0)
         numbers: dict[str, Any] = {"row_count": row_count}
-        if row_count == 1 and len(columns) == 1:
+        if row_count == 1 and len(columns) == 1 and not (context.analysis_request and context.analysis_request.label_only):
             # Name the single scalar so the answer states it. The key must be one
             # the evidence payload resolves to a *number*: a bare column name
             # resolves to that column's aggregate dict, which the composer reports

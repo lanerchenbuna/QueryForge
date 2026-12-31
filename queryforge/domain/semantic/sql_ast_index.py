@@ -343,22 +343,6 @@ class _AstIndex:
             return f"subquery:{id(scope.expression)}"
         return "root"
 
-    @staticmethod
-    def _referenced_source_names(scope: Scope) -> set[str]:
-        names: set[str] = set()
-        expression = scope.expression
-        if expression is None:
-            return names
-        for table in expression.find_all(exp.Table):
-            if table.name:
-                names.add(table.name.casefold())
-            if table.alias:
-                names.add(table.alias.casefold())
-        for subquery in expression.find_all(exp.Subquery):
-            if subquery.alias:
-                names.add(subquery.alias.casefold())
-        return names
-
     def scope_lineage(self, scope: Scope | None) -> set[int]:
         if scope is None:
             return set()
@@ -369,13 +353,9 @@ class _AstIndex:
             if id(current) in lineage:
                 continue
             lineage.add(id(current))
-            referenced = self._referenced_source_names(current)
-            for name, source in current.sources.items():
-                if not isinstance(source, Scope):
-                    continue
-                if name.casefold() not in referenced:
-                    continue
-                stack.append(source)
+            for _, source in current.selected_sources.values():
+                if isinstance(source, Scope):
+                    stack.append(source)
         return lineage
 
     def output_aliases(self) -> set[str]:

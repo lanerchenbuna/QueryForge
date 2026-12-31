@@ -1,10 +1,17 @@
-"""Direct read-only metadata and SQL-review application use cases."""
+"""Non-generative application routes with shared orchestration and delivery."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import date
+from typing import Callable
+
+from queryforge.application.analysis_planner import AnalysisPlannerService
 from queryforge.application.options import AgentOptions
 from queryforge.core.config import Config
+from queryforge.core.outcomes import derive_outcome
 from queryforge.core.schemas.models import Context, SQLContext, SqlTask
+from queryforge.domain.analysis.request import AnalysisRequest
 from queryforge.domain.security import load_sql_policy
 from queryforge.infrastructure.db.adapters import open_database as SQLiteConnector
 from queryforge.infrastructure.storage import SQLHistoryStore
@@ -18,6 +25,83 @@ from queryforge.workflow.node.subject_selection_node import SubjectSelectionNode
 
 class DirectTaskExecutor:
     """Execute non-generative task routes while preserving orchestration artifacts."""
+
+    @staticmethod
+    def change_diagnosis(
+        state: TaskState, orchestrator: OrchestratorAgent, task: SqlTask,
+        config: Config, options: AgentOptions, *,
+        cancel_check: Callable[[], bool] | None, today_provider: Callable[[], date] | None,
+    ) -> dict:
+        """Expose one planner run, including its original findings and evidence, to ask and SSE."""
+        if ((options.plan_mode and not options.auto_approve_plan) or options.subject
+                or options.subject_tree_enabled or config.subject_tree_enabled):
+            # Do not silently execute a plan awaiting approval or drop a subject restriction.
+            return {
+                "run_id": state.run_id, "question": task.question, "status": "blocked",
+                "reason": "Monthly diagnosis requires an approved, domain-scoped analysis without a subject restriction.",
+            }
+        state.current_phase = "analysis"
+        orchestrator.start_phase(state, "analysis")
+        bound_config = replace(config, orchestration_state_root=str(orchestrator.state_store.root))
+        planner = AnalysisPlannerService(config_loader=lambda: bound_config, today_provider=today_provider)
+        result = planner.analyze(
+            task.question, run_id=state.run_id, cancel_check=cancel_check,
+            database=task.database_path, domain_id=options.domain_id,
+            semantic_model_path=options.semantic_model_path, sql_policy_path=options.sql_policy_path,
+            entrypoint=options.entrypoint,
+        )
+        request = AnalysisRequest.model_validate(result["analysis_request"])
+        outcome = derive_outcome(
+            result_status=result["status"], cancelled=result.get("terminal_outcome") == "cancelled",
+        )
+        answer = result.get("answer") or {}
+        diagnosis = answer.get("diagnosis") or {}
+        evidence = result.get("evidence") or []
+        grouped = next((e["payload"] for e in evidence if e["kind"] == "metric_value"), None)
+        refs = set(diagnosis.get("evidence_ids", []))
+        if outcome == "succeeded" and not (
+            result.get("terminal_outcome") == "success"
+            and grouped and grouped.get("sql") and diagnosis.get("findings") and refs
+            and refs <= {e["evidence_id"] for e in evidence}
+            and all(f.get("evidence_ids") and set(f["evidence_ids"]) <= refs for f in diagnosis["findings"])
+            and (result.get("final_answer") or {}).get("status") == "success"
+            and not result.get("validation_problems")
+        ):
+            outcome = "blocked"
+            result.update(answer=None, final_answer=None, terminal_outcome="blocked", stop_reason="unverified_diagnosis")
+        window = None
+        if request.time_range and ".." in request.time_range:
+            start, end = request.time_range.split("..", 1)
+            window = {"ranges": [{"start_date": start, "end_date": end}]}
+        payload = {**result["analysis_request"], "question": task.question,
+                   "metrics": request.metric_ids, "time_range": window}
+        if request.unresolved_questions:
+            payload["clarifications"] = [
+                {"aspect": "diagnosis", "severity": "high", "question": problem}
+                for problem in request.unresolved_questions
+            ]
+        orchestrator.state_store.write_artifact(
+            state, artifact_type="analysis_request", producer="AnalysisPlannerService",
+            status=request.status, payload=payload,
+        )
+        result.update(question=task.question, run_id=state.run_id, status=outcome)
+        if outcome != "succeeded":
+            result["reason"] = result.get("stop_reason") or next(
+                (s["error"] for s in result["steps"] if s.get("error")), "Insufficient diagnostic evidence."
+            )
+            result["explanation"] = "无法完成变化诊断，请核对指标、时间范围和两期数据。"
+            return result
+        orchestrator.state_store.write_artifact(
+            state, artifact_type="change_diagnosis", producer="AnalysisPlannerService",
+            status="valid", payload={"diagnosis": diagnosis, "evidence": evidence},
+        )
+        orchestrator.complete_phase(state, "analysis")
+        # The table and copyable SQL are the same grouped dataset. Independent
+        # totals and the comparison remain separate, addressable evidence.
+        assert grouped is not None
+        result.update(status="success", explanation=diagnosis["summary"], sql=grouped["sql"],
+                      rows=answer["rows"], columns=answer["columns"], row_count=len(answer["rows"]))
+        return result
 
     def metadata(
         self,
