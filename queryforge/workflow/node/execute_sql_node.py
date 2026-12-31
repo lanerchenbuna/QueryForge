@@ -25,6 +25,7 @@ class ExecuteSqlNode(Node):
         if context.sql_context is None:
             return self.failure("No generated SQL is available")
         context.execution_result = None
+        context.task_context.pop("semantic_validation", None)
         projection_error = validate_output_contract(
             context.task.question,
             context.sql_context.sql,
@@ -85,8 +86,7 @@ class ExecuteSqlNode(Node):
         Returns ``None`` when the request is not governed (no semantic model or no
         matched metric). AST-level join/key/filter/grain/fan-out checks are owned
         by :class:`~queryforge.domain.semantic.SemanticSQLValidator`; shapes the
-        validator cannot prove are recorded as ``unsupported`` and execution
-        continues under governance.
+        validator cannot prove cannot execute for a bound request.
         """
         if context.sql_context is None:
             return None
@@ -102,6 +102,8 @@ class ExecuteSqlNode(Node):
                 context.sql_context.sql,
             )
             return result.error_message()
+        if result.status == "unsupported" and context.analysis_request is not None:
+            return result.summary()
         if result.status == "unsupported":
             LOGGER.info(
                 "semantic_validation status=unsupported reason=%s",

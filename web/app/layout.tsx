@@ -30,7 +30,10 @@ export async function generateMetadata(): Promise<Metadata> {
       "SQL governance",
     ],
     icons: {
-      icon: "/favicon.png",
+      icon: [
+        { url: "/logo.svg", type: "image/svg+xml" },
+        { url: "/favicon.png", type: "image/png" },
+      ],
     },
     openGraph: {
       title: "QueryForge Studio",

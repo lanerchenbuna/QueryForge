@@ -41,6 +41,15 @@ For SSE, send the same body to `/ask/stream`. Each `data:` line is a `WorkflowEv
 only progress metadata. Use `report: true` to create a static report after a successful execution,
 then retrieve it from `/report/<run_id>`.
 
+When a `/ask` or `/ask/stream` question asks why an additive governed metric
+changed in a calendar month (for example `Why did net revenue increase in March 2024?`
+or `为什么2024年3月净收入环比下降？`), `AgentService` routes execution directly
+through `AnalysisPlannerService` (unless `plan_mode` requires unapproved
+preview or a subject-tree restriction is active). Both `/ask` and `/analyze`
+share the same `today_provider`, `analysis_request`, reconciled `answer.diagnosis`,
+`final_answer`, `evidence` citations, and grouped `sql` / `columns` / `rows`
+without calling a generative model.
+
 Errors caused by invalid inputs return `400`; governed workflow, policy, semantic, or
 query-execution rejections return `422`; upstream model or database availability failures
 return `502`; timeouts return `504`; and unexpected internal server defects return `500`

@@ -73,6 +73,9 @@ class SemanticDimension(OperationalContract):
     description: str = ""
     synonyms: list[str] = Field(default_factory=list)
 
+    # Reviewed categorical literals for unqualified natural-language slices.
+    filter_values: list[str] | None = None
+
     @field_validator("name", "column")
     @classmethod
     def strip_required_text(cls, value: str) -> str:

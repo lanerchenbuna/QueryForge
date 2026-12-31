@@ -27,26 +27,26 @@ DEFAULT_TIMEZONE = "UTC"
 #: grain-request phrasing qualifies: a bare "month" inside "last month" is a
 #: window, not a grain.
 GRAIN_TOKENS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("daily", re.compile(r"\bdaily\b|\bper\s+day\b|\bby\s+day\b|按天|按日|逐日|每天", re.IGNORECASE)),
-    ("weekly", re.compile(r"\bweekly\b|\bper\s+week\b|\bby\s+week\b|按周|每周|逐周", re.IGNORECASE)),
+    ("daily", re.compile(r"\bdaily\b|\b(?:per|each|every)\s+day\b|\bby\s+day\b|按天|按日|逐日|每天", re.IGNORECASE)),
+    ("weekly", re.compile(r"\bweekly\b|\b(?:per|each|every)\s+week\b|\bby\s+week\b|按周|每周|逐周", re.IGNORECASE)),
     (
         "monthly",
         re.compile(
-            r"\bmonthly\b|\bper\s+month\b|\bby\s+month\b|\bmonth\s+over\s+month\b|按月|每月|逐月|月度",
+            r"\bmonthly\b|\b(?:per|each|every)\s+month\b|\bby\s+month\b|\bmonth\s+over\s+month\b|按月|每月|逐月|月度",
             re.IGNORECASE,
         ),
     ),
     (
         "quarterly",
         re.compile(
-            r"\bquarterly\b|\bper\s+quarter\b|\bby\s+quarter\b|按季|每季|季度",
+            r"\bquarterly\b|\b(?:per|each|every)\s+quarter\b|\bby\s+quarter\b|按季|每季|(?<![一二三四1234上下本])季度",
             re.IGNORECASE,
         ),
     ),
     (
         "yearly",
         re.compile(
-            r"\byearly\b|\bannually\b|\bper\s+year\b|\bby\s+year\b|\byear\s+over\s+year\b|按年|每年|年度",
+            r"\byearly\b|\bannually\b|\b(?:per|each|every)\s+year\b|\bby\s+year\b|\byear\s+over\s+year\b|按年|每年|年度",
             re.IGNORECASE,
         ),
     ),
@@ -66,7 +66,7 @@ BASELINE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "previous_month",
         re.compile(
             r"\b(?:vs\.?|versus|compared?\s+(?:to|with))\s+(?:the\s+)?last\s+month\b"
-            r"|与上月相比|上月对比",
+            r"|与上个?月相比|上个?月对比|相比上个?月",
             re.IGNORECASE,
         ),
     ),
@@ -144,11 +144,11 @@ BASELINE_MENTION = re.compile(
 _TOP_FOLLOWUP = re.compile(r"^(?:top\s+(\d+)|前\s*(\d+)\s*(?:名|个)?)[?.。]?$", re.IGNORECASE)
 _LIMIT_INLINE = re.compile(r"\b(?:top|limit)\s+(\d+)\b", re.IGNORECASE)
 _REPLACE_DIMENSION = re.compile(
-    r"^(?:by|per|按|按照)\s+(.+?)\s*(?:instead\s+of\s+the\s+current\s+one|instead|换成|替换为|改为)[?.。]?$",
+    r"^(?:(?:by|per)\s+|(?:按照|按)\s*)(.+?)\s*(?:instead\s+of\s+the\s+current\s+one|instead|换成|替换为|改为)[?.。]?$",
     re.IGNORECASE,
 )
 _BREAKDOWN_FOLLOWUP = re.compile(
-    r"^(?:by|per|break(?:\s+it)?\s+down\s+by|grouped\s+by|按|按照)\s+(.+?)"
+    r"^(?:(?:by|per|break(?:\s+it)?\s+down\s+by|grouped\s+by)\s+|(?:按照|按)\s*)(.+?)"
     r"(?:\s*(?:again|再|一下|呢))?[?.。]?$",
     re.IGNORECASE,
 )
@@ -157,15 +157,15 @@ _TIME_FOLLOWUP = re.compile(
     re.IGNORECASE,
 )
 _FILTER_FOLLOWUP = re.compile(
-    r"^(?:only(?:\s+(?:show|include|look\s+at))?|filter(?:\s+to)?|只看|仅看|只保留)\s+(.+?)[?.。]?$",
+    r"^(?:(?:only(?:\s+(?:show|include|look\s+at))?|filter(?:\s+to)?)\s+|(?:只看|仅看|只保留)\s*)(.+?)[?.。]?$",
     re.IGNORECASE,
 )
 _ADD_FOLLOWUP = re.compile(
-    r"^(?:also\s+(?:include|add)|add|再加上|加上)\s+(.+?)[?.。]?$",
+    r"^(?:(?:also\s+(?:include|add)|add)\s+|(?:再加上|加上)\s*)(.+?)[?.。]?$",
     re.IGNORECASE,
 )
 _REMOVE_FOLLOWUP = re.compile(
-    r"^(?:remove|drop|去掉|移除|删除)\s+(.+?)[?.。]?$",
+    r"^(?:(?:remove|drop)\s+|(?:去掉|移除|删除)\s*)(.+?)[?.。]?$",
     re.IGNORECASE,
 )
 _REFERENCE_FOLLOWUP = re.compile(
@@ -198,6 +198,15 @@ _TIME_WORD = re.compile(r"^(?:day|week|month|quarter|year|日|天|周|月|季|�
 _VALID_STATUSES = {"valid", "warning", "blocked"}
 
 
+class ChangeDiagnosis(BaseModel):
+    """Calendar windows and governed breakdown selected for a change question."""
+
+    expected_direction: Literal["increase", "decrease", "unknown"] = "unknown"
+    automatic_dimension: bool = False
+    baseline_range: tuple[str, str] | None = None
+    history_ranges: list[tuple[str, str]] = Field(default_factory=list)
+
+
 class AnalysisRequest(BaseModel):
     """A typed, validatable analysis intent.
 
@@ -205,6 +214,7 @@ class AnalysisRequest(BaseModel):
     this model, so nothing downstream must depend on the legacy key set.
     """
 
+    diagnosis: ChangeDiagnosis | None = None
     intent: str = "ask_sql"
     metric_ids: list[str] = Field(default_factory=list)
     dimensions: list[str] = Field(default_factory=list)
@@ -217,6 +227,10 @@ class AnalysisRequest(BaseModel):
     unresolved_questions: list[str] = Field(default_factory=list)
     output: str | None = None
     top_n: int | None = None
+    order_by: str | None = None
+    order_direction: Literal["asc", "desc"] | None = None
+    label_only: bool = False
+    metric_definitions: dict[str, dict[str, Any]] = Field(default_factory=dict)
     clarifications: list[dict[str, str]] = Field(default_factory=list)
     status: Literal["valid", "warning", "blocked"] = "valid"
 
@@ -242,6 +256,7 @@ class AnalysisRequest(BaseModel):
             if not unresolved:
                 unresolved = _string_list(data.get("clarification_reasons"))
             return cls(
+                diagnosis=data.get("diagnosis"),
                 intent=_text(data.get("intent")) or "ask_sql",
                 metric_ids=metrics,
                 dimensions=dimensions,
@@ -255,6 +270,10 @@ class AnalysisRequest(BaseModel):
                 assumptions=_string_list(data.get("assumptions")),
                 unresolved_questions=unresolved,
                 output=_text(data.get("output")),
+                order_by=_text(data.get("order_by")),
+                order_direction=data.get("order_direction") if data.get("order_direction") in ("asc", "desc") else None,
+                label_only=data.get("label_only") is True,
+                metric_definitions=data.get("metric_definitions") or {},
                 top_n=_positive_int(data.get("top_n", data.get("limit"))),
                 clarifications=_clarification_entries(data.get("clarifications")),
                 status=_coerced_status(data.get("status")),
@@ -266,14 +285,47 @@ class AnalysisRequest(BaseModel):
                 status="warning",
             )
 
+    @staticmethod
+    def definitions_for(metrics: list[Any]) -> dict[str, dict[str, Any]]:
+        """Snapshot the calculation, population and calendar used for generation."""
+        return {
+            metric.name: {
+                "entity": metric.entity,
+                "expression": metric.expression,
+                "aggregation": metric.aggregation,
+                "default_filters": list(metric.default_filters),
+                "time_field": metric.time_field,
+                "calendar": (metric.analysis.time.model_dump(mode="json")
+                             if metric.analysis and metric.analysis.time else None),
+                "ratio": metric.ratio.model_dump(mode="json") if metric.ratio else None,
+            }
+            for metric in metrics
+        }
+
+    def matches_execution(self, matches: list[Any], dates: Any) -> bool:
+        """A stale set of definitions or a changed date context needs a new binding."""
+        metrics = [match.metric for match in matches]
+        if self.is_blocked or self.metric_ids != [metric.name for metric in metrics]:
+            return False
+        if self.top_n is not None and (not self.order_by or not 1 <= self.top_n <= 1000):
+            return False
+        if bool(self.order_by) != bool(self.order_direction):
+            return False
+        if self.metric_definitions and self.metric_definitions != self.definitions_for(metrics):
+            return False
+        ranges = getattr(dates, "ranges", None) or []
+        resolved = "; ".join(f"{span.start_date}..{span.end_date}" for span in ranges)
+        return self.time_range == (resolved or None)
+
     def clarification_aspects(self) -> list[str]:
         return [item.get("aspect", "") for item in self.clarifications if item.get("aspect")]
 
     @property
     def is_blocked(self) -> bool:
-        return self.status == "blocked" or any(
-            item.get("severity") == "high" for item in self.clarifications
-        )
+        if self.status == "blocked" or any(item.get("severity") == "high" for item in self.clarifications):
+            return True
+        advisory = {item.get("aspect") for item in self.clarifications if item.get("severity") in {"medium", "low"}}
+        return any(question not in advisory for question in self.unresolved_questions)
 
 
 def detect_time_grain(question: str) -> str | None:
@@ -297,6 +349,13 @@ def detect_comparison_baseline(question: str) -> str | None:
     return None
 
 
+def without_baseline(question: str) -> str:
+    """Keep relative baseline expressions out of the target window."""
+    for _, pattern in BASELINE_RULES:
+        question = pattern.sub(" ", question)
+    return question
+
+
 def detect_time_range(question: str) -> str | None:
     """Return a normalized window expression for the question.
 
@@ -304,11 +363,7 @@ def detect_time_range(question: str) -> str | None:
     "vs last month" names the baseline rather than the analysis window.
     """
 
-    text = question
-    for label, pattern in BASELINE_RULES:
-        match = pattern.search(text)
-        if match:
-            text = f"{text[: match.start()]} {text[match.end() :]}"
+    text = without_baseline(question)
     explicit = _EXPLICIT_RANGE.search(text)
     if explicit:
         return f"{explicit.group(1)}..{explicit.group(2)}"
@@ -358,9 +413,12 @@ def apply_patch(
 
     top = _TOP_FOLLOWUP.match(text) or _LIMIT_INLINE.search(text)
     if top:
-        limit = _positive_int(top.group(1) if top.re is _TOP_FOLLOWUP else top.group(1))
+        limit = _positive_int(next(group for group in top.groups() if group))
         if limit is not None:
             updated.top_n = limit
+            if not top.group().lower().startswith("limit") and len(updated.metric_ids) == 1:
+                updated.order_by = updated.metric_ids[0]
+                updated.order_direction = "desc"
             reasons.append("set_ranking")
 
     filtered = _FILTER_FOLLOWUP.match(text)

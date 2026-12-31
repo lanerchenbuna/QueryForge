@@ -15,10 +15,14 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope
 
+from queryforge.domain.analysis import AnalysisRequest
+from queryforge.domain.semantic.request_proof import (
+    conjuncts, consume_window, join_keys, mandatory_predicates, physical, projected_expression,
+)
 from queryforge.domain.semantic.model import SemanticModelLoader
 from queryforge.domain.semantic.periods import comparison_context, time_contract
-from queryforge.domain.semantic.query_constraints import require_filter_predicates
-from queryforge.domain.semantic.query_spec_compiler import QuerySpec, QuerySpecCompiler
+from queryforge.domain.semantic.query_constraints import UnsupportedConstraint, bind_filters, require_filter_predicates
+from queryforge.domain.semantic.query_spec_compiler import DEFAULT_QUERY_LIMIT, QuerySpec, QuerySpecCompiler
 from queryforge.domain.semantic.schemas import (
     MetricMatch,
     ResolvedJoinPath,
@@ -37,15 +41,12 @@ from queryforge.domain.semantic.sql_ast_index import (
     RULE_UNKNOWN_TABLE_OR_COLUMN,
     UNSUPPORTED,
     VIOLATION,
-     SemanticValidationResult,
+    SemanticValidationResult,
     _Aggregate,
     _AstIndex,
     _MetricAggregateRequirement,
-    _date_bound_literal,
-    _digits,
     _literal_matches,
     _literal_value,
-    _operator_symbol,
     _parse_expression,
     dialect_display_name,
     dialect_for_context,
@@ -74,6 +75,7 @@ class SemanticSQLValidator:
         time_grain: str | None = None,
         comparison_baseline: str | None = None,
         user_filters: list[str] | None = None,
+        request: AnalysisRequest | None = None,
         non_null_columns: set[tuple[str, str]] | None = None,
         unique_columns: set[tuple[str, str]] | None = None,
         null_filter_terms: tuple[str, ...] = (),
@@ -83,11 +85,12 @@ class SemanticSQLValidator:
         self.semantic_model = semantic_model
         self.metric_matches = list(metric_matches)
         self.metric_join_paths = list(metric_join_paths or [])
-        self.requested_dimensions = list(requested_dimensions or [])
+        self.request = request
+        self.requested_dimensions = list(request.dimensions if request else requested_dimensions or [])
         self.date_context = date_context
-        self.time_grain = time_grain
-        self.comparison_baseline = comparison_baseline
-        self.user_filters = user_filters or []
+        self.time_grain = request.time_grain if request else time_grain
+        self.comparison_baseline = request.comparison_baseline if request else comparison_baseline
+        self.user_filters = [f["expression"] for f in request.filters] if request else user_filters or []
         self.non_null_columns = set(non_null_columns or [])
         self.unique_columns = set(unique_columns or [])
         self.null_filter_terms = null_filter_terms
@@ -142,6 +145,7 @@ class SemanticSQLValidator:
             ),
             date_context=getattr(context, "date_context", None),
             time_grain=getattr(context, "time_grain", None),
+            request=getattr(context, "analysis_request", None),
             non_null_columns={
                 (schema.table_name, column.name)
                 for schema in (getattr(context, "relevant_tables", None) or [])
@@ -216,6 +220,13 @@ class SemanticSQLValidator:
                 evidence=evidence,
             )
         root = statements[0]
+        if self.request:
+            if not self.request.matches_execution(self.metric_matches, self.date_context):
+                return SemanticValidationResult(
+                    status=UNSUPPORTED, unsupported_reason="unresolved or inconsistent analysis request",
+                    evidence=evidence,
+                )
+            evidence["request"] = self.request.model_dump(mode="json")
         if isinstance(root, exp.Select) and any(
             cte.alias.startswith("_qf_metric_") for cte in root.find_all(exp.CTE)
         ):
@@ -230,6 +241,18 @@ class SemanticSQLValidator:
             )
 
         index = _AstIndex(root, self.table_columns)
+        if self.request and (not isinstance(root, exp.Select) or len(index.scopes) != 1
+                             or len(self.metric_matches) != 1):
+            return SemanticValidationResult(
+                status=UNSUPPORTED, unsupported_reason="unproven derived or multi-metric request scope",
+                evidence=evidence,
+            )
+        if self.request and self.request.label_only and root.args.get("order"):
+            # A ranked label can depend on an aggregate outside the projection.
+            # Only the first ordering expression qualifies and must itself be proved.
+            first = root.args["order"].expressions[0].this
+            index.output_nodes.update(id(node) for node in first.walk())
+
         evidence["tables_found"] = list(index.referenced_tables)
         evidence["columns_found"] = sorted(
             {
@@ -243,10 +266,13 @@ class SemanticSQLValidator:
         measure_nodes = self._check_metric_expressions(index, violations, evidence)
         self._check_requested_null_filters(index, violations)
         self._check_default_filters(index, violations, evidence, measure_nodes)
-        self._check_time_filter(index, violations, evidence)
+        self._check_predicates(index, violations, evidence)
         self._check_join_keys(index, violations, evidence)
         self._check_fanout(index, violations, evidence)
-        self._check_grain(index, violations, evidence)
+        if self.request:
+            self._check_bound_result(index, violations, evidence)
+        else:
+            self._check_grain(index, violations, evidence)
 
         if violations:
             return SemanticValidationResult(
@@ -257,11 +283,17 @@ class SemanticSQLValidator:
     def _validate_separate_metrics(self, root, evidence):
         """Prove the aggregate join wrapper and validate every fact scope."""
         try:
+            if self.request and (self.request.order_by or self.request.top_n or self.request.label_only):
+                raise ValueError("ranked multi-metric wrappers cannot be verified")
             limit = (
                 int(root.args["limit"].expression.this)
                 if root.args.get("limit")
                 else 0
             )
+            if self.request and self.request.dimensions and root.args.get("limit"):
+                if limit < DEFAULT_QUERY_LIMIT:
+                    raise ValueError("unrequested truncation of the aggregate join")
+                evidence["row_cap"] = limit
             expected = QuerySpecCompiler.compile(
                 semantic_model=self.semantic_model,
                 metric_matches=self.metric_matches,
@@ -635,13 +667,6 @@ class SemanticSQLValidator:
         return measure_nodes
 
     def _check_requested_null_filters(self, index, violations):
-        def conjuncts(node):
-            if isinstance(node, exp.Paren):
-                return conjuncts(node.this)
-            if isinstance(node, exp.And):
-                return conjuncts(node.this) + conjuncts(node.expression)
-            return [node]
-
         for term in self.null_filter_terms:
             for match in self.metric_matches:
                 entity = self.entities_by_name[match.metric.entity]
@@ -792,7 +817,7 @@ class SemanticSQLValidator:
                     ),
                     normalize_float_cast=flex_cast,
                 )
-        for projection in index.root.walk():
+        for projection in index.root.selects:
             if id(projection) not in index.output_nodes:
                 continue
             scope = index.scope_of(projection)
@@ -1053,138 +1078,167 @@ class SemanticSQLValidator:
             f"effective predicate references {rendered}",
         )
 
-    @staticmethod
-    def _time_boundaries(
-        index: _AstIndex, wanted: set[tuple[str, str]]
-    ) -> list[tuple[str, Any]]:
-        boundaries: list[tuple[str, Any]] = []
-        for scope, _kind, predicate in index.predicates:
-            for node in predicate.find_all(exp.Column):
-                if not (index.resolve_column(scope, node) & wanted):
-                    continue
-                between = node.find_ancestor(exp.Between)
-                if between is not None:
-                    low, high = between.args.get("low"), between.args.get("high")
-                    for operator, bound in (("gte", low), ("lte", high)):
-                        literal = _date_bound_literal(bound)
-                        if literal is not None:
-                            boundaries.append((operator, literal))
-                    continue
-                comparison = node.find_ancestor(
-                    exp.EQ, exp.GTE, exp.GT, exp.LTE, exp.LT
-                )
-                if comparison is None:
-                    continue
-                literal = _date_bound_literal(comparison.expression)
-                if literal is None:
-                    continue
-                boundaries.append((_operator_symbol(comparison), literal))
-        return boundaries
-
-    def _check_time_filter(
-        self,
-        index: _AstIndex,
-        violations: list[dict[str, str]],
-        evidence: dict[str, Any],
-    ) -> None:
-        ranges = [
-            (getattr(item, "start_date", None), getattr(item, "end_date", None))
-            for item in (getattr(self.date_context, "ranges", None) or [])
-        ]
-        ranges = [
-            (start, end)
-            for start, end in ranges
-            if isinstance(start, str) and isinstance(end, str)
-        ]
-        if not ranges:
+    def _check_predicates(self, index, violations, evidence):
+        """Prove mandatory predicates inside the population feeding the measure."""
+        try:
+            filters = bind_filters(self.model, [m.metric for m in self.metric_matches],
+                                   self.user_filters, dialect=self.dialect) if self.user_filters else []
+        except UnsupportedConstraint as exc:
+            self._add_violation(violations, "user_filter", str(exc))
             return
         for match in self.metric_matches:
             metric = match.metric
-            time_field = metric.time_field
-            if not time_field:
-                self._add_violation(
-                    violations,
-                    RULE_TIME_FILTER,
-                    f"metric {metric.name!r} has no time_field but the request "
-                    "carries a date range",
-                )
-                continue
-            table_ref, separator, column_ref = time_field.partition(".")
-            if not separator or not table_ref or not column_ref:
-                continue
-            wanted = {(table_ref, column_ref)}
-            present = False
-            for scope, _kind, predicate in index.predicates:
+            base = self.entities_by_name[metric.entity].table
+            scope = self._metric_scope(index, metric, base)
+            observed = mandatory_predicates(index, scope)
+            required = set()
+            for raw in [*filters, *metric.default_filters]:
+                predicate = _parse_expression(raw, dialect=self.dialect)
+                if predicate is None:
+                    self._add_violation(violations, "user_filter", "Cannot parse required filter")
+                    continue
                 for column in predicate.find_all(exp.Column):
-                    if index.resolve_column(scope, column) & wanted:
-                        present = True
-                        break
-                if present:
-                    break
-            boundaries = self._time_boundaries(index, wanted) if present else []
-            verdict = "presence_checked"
-            if present and not boundaries:
-                verdict = "presence_only"
-            elif present:
-                verdict = "boundary_checked"
-            evidence["time_filter"] = {
-                "metric": metric.name,
-                "time_field": time_field,
-                "status": verdict,
-                "resolved_ranges": [
-                    {"start": start, "end": end} for start, end in ranges
-                ],
-                "observed_boundaries": [
-                    {"operator": operator, "value": value}
-                    for operator, value in boundaries
-                ],
-            }
-            if not present:
-                self._add_violation(
-                    violations,
-                    RULE_TIME_FILTER,
-                    f"metric {metric.name!r} time_field {time_field} is not filtered "
-                    "although the request resolves a date range",
-                )
-            elif not boundaries:
-                self._add_violation(
-                    violations,
-                    RULE_TIME_FILTER,
-                    f"metric {metric.name!r} time_field {time_field} is referenced but "
-                    "compared to no value, so the requested date range is not applied",
-                )
-            elif not self._boundaries_cover_ranges(boundaries, ranges):
-                self._add_violation(
-                    violations,
-                    RULE_TIME_FILTER,
-                    f"metric {metric.name!r} time_field {time_field} is compared to "
-                    f"{[value for _operator, value in boundaries]} which does not cover "
-                    f"the requested range(s) "
-                    f"{[f'{start}..{end}' for start, end in ranges]}",
-                )
+                    if not column.table:
+                        column.set("table", exp.to_identifier(base))
+                terms = set(conjuncts(predicate))
+                if not terms <= observed and (self.request or raw in filters):
+                    rule = "user_filter" if raw in filters else RULE_DEFAULT_FILTER
+                    self._add_violation(violations, rule, f"Missing mandatory predicate {raw!r}")
+                required.update(terms)
+            remaining = observed - required
+            contract = time_contract(metric)
+            dates = comparison_context(self.date_context, self.comparison_baseline, self.time_grain, contract)
+            ranges = [(span.start_date, span.end_date) for span in getattr(dates, "ranges", [])]
+            if ranges:
+                window = QuerySpecCompiler._time_filter(metric.time_field, dates, contract, dialect=self.dialect)
+                expected = _parse_expression(window, dialect=self.dialect) if window else None
+                verified = expected is not None and consume_window(remaining, expected, ranges)
+                # PostgreSQL DATE literals on a native date column are equivalent
+                # to the compiled civil-day range with the default calendar.
+                if (not verified and self.dialect == "postgres" and not contract
+                        and metric.time_field and len(ranges) == 1):
+                    start, end = ranges[0]
+                    typed = _parse_expression(
+                        f"{metric.time_field} BETWEEN DATE '{start}' AND DATE '{end}'",
+                        dialect=self.dialect,
+                    )
+                    if typed in remaining:
+                        remaining.remove(typed)
+                        verified = True
+                if not verified or any(
+                    f"{c.table}.{c.name}" == metric.time_field
+                    for term in remaining for c in term.find_all(exp.Column)
+                ):
+                    self._add_violation(violations, RULE_TIME_FILTER,
+                                        f"Expected the exact calendar window {window!r} for {metric.name}")
+                    verified = False
+                evidence["time_filter"] = {
+                    "metric": metric.name, "time_field": metric.time_field,
+                    "status": "boundary_checked" if verified else "unverified",
+                    "resolved_ranges": [{"start": a, "end": b} for a, b in ranges],
+                }
+            if self.request and remaining:
+                self._add_violation(violations, "user_filter", "SQL contains unrequested restrictions")
+            if filters:
+                evidence["user_filters"] = filters
 
-    @staticmethod
-    def _boundaries_cover_ranges(
-        boundaries: list[tuple[str, Any]],
-        ranges: list[tuple[str, str]],
-    ) -> bool:
-        lower = {"gte", "gt", "eq"}
-        upper = {"lte", "lt", "eq"}
-        observed = {(_digits(value), operator) for operator, value in boundaries}
-        for start, end in ranges:
-            start_digits = _digits(start)
-            end_digits = _digits(end)
-            has_lower = any(
-                operator in lower and value >= start_digits
-                for value, operator in observed
+    def _check_bound_result(self, index, violations, evidence):
+        """Compare the final result with governed expressions, independently of model scores."""
+        request = self.request
+        root, scope = index.root, index.scopes[-1]
+        metric = self.metric_matches[0].metric
+        try:
+            spec = QuerySpecCompiler.compile(
+                semantic_model=self.semantic_model, metric_matches=self.metric_matches,
+                requested_dimensions=self.requested_dimensions, metric_join_paths=self.metric_join_paths,
+                user_filters=self.user_filters, time_grain=self.time_grain,
+                date_context=self.date_context, comparison_baseline=self.comparison_baseline,
+                dialect=self.dialect,
             )
-            has_upper = any(
-                operator in upper and value <= end_digits
-                for value, operator in observed
-            )
-            if not (has_lower and has_upper):
-                return False
-        return True
+        except UnsupportedConstraint:
+            spec = None
+        if not spec:
+            self._add_violation(violations, RULE_GRAIN, "Cannot prove the requested grouping")
+            return
+
+        def resolved(node):
+            return physical(node.unalias().unnest(), index, scope)
+
+        oracle = sqlglot.parse_one(spec.sql, read=self.dialect)
+        source = root.args.get("from_")
+        if (not source or source.this.name != spec.base_table or
+                join_keys(root, resolved) != join_keys(oracle, lambda node: node)):
+            self._add_violation(violations, RULE_JOIN_KEY, "Sources or join conditions differ from the governed path")
+        if any(root.args.get(k) for k in ("having", "qualify", "offset", "distinct")):
+            self._add_violation(violations, RULE_GRAIN, "Unrequested result restriction")
+        group = root.args.get("group")
+        actual = [resolved(projected_expression(g, root)) for g in group.expressions] if group else []
+        expected = [_parse_expression(g, dialect=self.dialect) for g in spec.group_by]
+        projections = [resolved(p) for p in root.selects]
+        if (set(actual) != set(expected) or len(actual) != len(expected)
+                or not set(expected) <= set(projections)):
+            self._add_violation(violations, RULE_GRAIN, "Grouping and projected dimensions must match the requested grain")
+        evidence["group_by"] = [g.sql(dialect=self.dialect) for g in actual]
+        evidence["measure_indices"] = [i for i, node in enumerate(projections) if node not in expected]
+        order = root.args.get("order")
+        first = order.expressions[0] if order else None
+        key = resolved(projected_expression(first.this, root)) if first else None
+        measure = _parse_expression(metric.expression, dialect=self.dialect)
+
+        def matches_measure(node, *, presentation=False):
+            if presentation and isinstance(node, exp.Round):
+                decimals = node.args.get("decimals")
+                if decimals is None or (isinstance(decimals, exp.Literal) and decimals.is_int
+                                        and len(decimals.this) <= 2 and 0 <= int(decimals.this) <= 15):
+                    node = node.this
+            if (self.dialect in {"duckdb", "postgres"} and isinstance(node, exp.Cast)
+                    and node.to.this in {exp.DataType.Type.FLOAT, exp.DataType.Type.DOUBLE}):
+                node = node.this
+            if self._ratio_signature(node) == self._ratio_signature(measure):
+                return True
+            if (isinstance(node, exp.Count) and isinstance(node.this, exp.Star)
+                    and isinstance(measure, exp.Count) and isinstance(measure.this, exp.Distinct)
+                    and len(measure.this.expressions) == 1 and not root.args.get("joins")):
+                column = measure.this.expressions[0]
+                return isinstance(column, exp.Column) and (column.table, column.name) in self.unique_columns
+            return False
+
+        values = [p for p in projections if p not in expected]
+        if request.label_only:
+            valid = not values and request.order_by == metric.name and matches_measure(key)
+        else:
+            valid = len(values) == 1 and matches_measure(values[0], presentation=True)
+            if metric.ratio:
+                valid = valid or (len(values) == 1 and self._declared_ratio_proof(index, metric))
+                valid = valid or values == [p.unalias() for p in oracle.selects[len(expected):]]
+        if not valid or len(projections) != len(expected) + len(values):
+            self._add_violation(violations, RULE_METRIC_EXPRESSION,
+                                f"Final projection does not prove {metric.name} = {metric.expression}")
+        if request.order_by:
+            if request.order_by == metric.name:
+                correct_key = matches_measure(key)
+            else:
+                correct_key = (request.order_by in self.requested_dimensions and
+                               key == expected[self.requested_dimensions.index(request.order_by)])
+            if (not first or not correct_key
+                    or bool(first.args.get("desc")) != (request.order_direction == "desc")):
+                self._add_violation(violations, "order_by", "Missing or incorrect primary ordering")
+            evidence["ordering"] = [request.order_by, request.order_direction]
+        limit = root.args.get("limit")
+        count = limit.expression if limit else None
+        if request.top_n is not None and (
+            not isinstance(count, exp.Literal) or not count.is_int or count.this != str(request.top_n)
+        ):
+            self._add_violation(violations, "top_n", f"Expected LIMIT {request.top_n}")
+        if request.top_n is None and expected and limit:
+            # The bounded compiler may add an operational cap. Hitting it is
+            # checked separately on the actual result, never inferred as Top N.
+            if not isinstance(count, exp.Literal) or not count.is_int or len(count.this) > 9:
+                self._add_violation(violations, "top_n", "Unverifiable result bound")
+            else:
+                evidence["row_cap"] = int(count.this)
+                if evidence["row_cap"] < spec.limit:
+                    self._add_violation(violations, "top_n", "Unrequested truncation of grouped results")
 
     def _check_join_keys(
         self,

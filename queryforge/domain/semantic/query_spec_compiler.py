@@ -30,6 +30,9 @@ from queryforge.domain.semantic.sql_ast_index import (
 )
 
 
+DEFAULT_QUERY_LIMIT = 100
+
+
 class QuerySpec(BaseModel):
     """Deterministic compiled query over a compatible governed population."""
 
@@ -48,7 +51,7 @@ class QuerySpec(BaseModel):
     joins: list[str] = Field(default_factory=list)
     group_by: list[str] = Field(default_factory=list)
     order_by: list[str] = Field(default_factory=list)
-    limit: int = 100
+    limit: int = DEFAULT_QUERY_LIMIT
     sql: str
     explanation: str
     tables_used: list[str] = Field(default_factory=list)
@@ -67,6 +70,10 @@ class QuerySpec(BaseModel):
                 "base_table": self.base_table,
                 "default_filters": list(self.default_filters),
                 "time_filter": self.time_filter,
+                "user_filters": self.user_filters,
+                "time_grain": self.time_grain,
+                "order_by": self.order_by,
+                "limit": self.limit,
                 "group_by": list(self.group_by),
             },
         }
@@ -80,23 +87,32 @@ class QuerySpecCompiler:
         cls,
         context: Any,
         *,
-        limit: int = 100,
+        limit: int = DEFAULT_QUERY_LIMIT,
         dialect: str | None = None,
     ) -> QuerySpec | None:
         semantic_model = getattr(context, "semantic_model", None)
         metric_matches = list(getattr(context, "metric_matches", None) or [])
         if semantic_model is None or not metric_matches:
             return None
+        request = getattr(context, "analysis_request", None)
+        if request and not request.matches_execution(metric_matches, getattr(context, "date_context", None)):
+            return None
         resolved_dialect = normalize_dialect(dialect or dialect_for_context(context))
         return cls.compile(
             semantic_model=semantic_model,
             metric_matches=metric_matches,
             metric_join_paths=list(getattr(context, "metric_join_paths", None) or []),
-            requested_dimensions=list(
+            requested_dimensions=request.dimensions if request else list(
                 getattr(context, "metric_requested_dimensions", None) or []
             ),
             date_context=getattr(context, "date_context", None),
-            limit=limit,
+            limit=request.top_n if request and request.top_n else limit,
+            user_filters=[item["expression"] for item in request.filters] if request else [],
+            time_grain=request.time_grain if request else None,
+            comparison_baseline=request.comparison_baseline if request else None,
+            order_by_key=request.order_by if request else None,
+            order_direction=request.order_direction if request else None,
+            label_only=request.label_only if request else False,
             dialect=resolved_dialect,
         )
 
@@ -109,10 +125,13 @@ class QuerySpecCompiler:
         metric_join_paths: list[ResolvedJoinPath] | None = None,
         requested_dimensions: list[str] | None = None,
         date_context: Any | None = None,
-        limit: int = 100,
+        limit: int = DEFAULT_QUERY_LIMIT,
         user_filters: list[str] | None = None,
         time_grain: str | None = None,
         comparison_baseline: str | None = None,
+        order_by_key: str | None = None,
+        order_direction: str | None = None,
+        label_only: bool = False,
         dialect: str = "sqlite",
     ) -> QuerySpec | None:
         if not metric_matches:
@@ -123,6 +142,10 @@ class QuerySpecCompiler:
         first = metric_matches[0]
         metric = first.metric
         metrics = [match.metric for match in metric_matches]
+        if order_by_key or order_direction or label_only:
+            if (len(metrics) != 1 or not requested_dimensions or order_direction not in {"asc", "desc"}
+                    or order_by_key not in [metric.name, *requested_dimensions] or not 1 <= limit <= 1000):
+                return None
         if len(metrics) > 1:
             return cls._compile_separate_metrics(
                 semantic_model,
@@ -283,12 +306,11 @@ class QuerySpecCompiler:
         if time_filter:
             where_clauses.append(time_filter)
         statement = "SELECT "
-        if group_by:
-            statement += ", ".join(group_projections) + ", "
-        statement += ", ".join(
-            f"{m.expression} AS {cls._alias(m.name)}" for m in metrics
-        )
-        if metric.ratio:
+        projections = list(group_projections)
+        if not label_only:
+            projections.append(f"{metric.expression} AS {cls._alias(metric.name)}")
+        statement += ", ".join(projections)
+        if metric.ratio and not label_only:
             statement += (
                 f", {metric.ratio.numerator} AS {cls._alias(metric.name + '__numerator')}"
                 f", {metric.ratio.denominator} AS {cls._alias(metric.name + '__denominator')}"
@@ -302,6 +324,11 @@ class QuerySpecCompiler:
             )
         if group_by:
             statement += " GROUP BY " + ", ".join(group_by)
+            if order_by_key:
+                key = metric.expression if label_only else cls._alias(metric.name)
+                if order_by_key != metric.name:
+                    key = group_by[requested_dimensions.index(order_by_key)]
+                order_by = [f"{key} {order_direction.upper()}", *(g for g in group_by if g != key)]
             statement += " ORDER BY " + ", ".join(order_by or group_by)
         if limit and limit > 0:
             statement += f" LIMIT {int(limit)}"
@@ -318,7 +345,7 @@ class QuerySpecCompiler:
             time_filter=time_filter,
             joins=joins,
             group_by=group_by,
-            order_by=list(group_by),
+            order_by=order_by or list(group_by),
             limit=int(limit),
             sql=statement,
             explanation=(
@@ -338,6 +365,8 @@ class QuerySpecCompiler:
                 "time_filter": time_filter,
                 "group_by": group_by,
                 "order_by": order_by or list(group_by),
+                "order_by_key": order_by_key,
+                "order_direction": order_direction,
                 "joins": joins,
                 "limit": int(limit),
                 "join_keys": join_keys,

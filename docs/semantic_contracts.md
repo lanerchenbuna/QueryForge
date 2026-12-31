@@ -153,6 +153,78 @@ on one physical source with no join. Other distinct-count obligations remain exa
 Explicit supported NULL requests require an AND-constrained IS NULL predicate in
 the measure's active scope; omitted, negated or OR-weakened predicates fail closed.
 
+### Bound analysis requests
+
+For governed measures, both the conversational workflow and the analysis planner
+bind an `AnalysisRequest` before SQL generation. The request records metric IDs,
+calculation expressions and population filters, entity-qualified dimensions,
+time grain, calendar window, comparison baseline, sort key and direction,
+requested count, label-only projection and unresolved questions. The workflow
+returns it as `analysis_request`. Ordinary field queries can still have a
+`not_run` business-semantic verdict.
+
+Dimensions may optionally declare `filter_values` (reviewed categorical literals,
+for example `filter_values: [Web, App, In-Store]` on `order.sales_channel`).
+Unqualified natural-language slices such as `excluding Web` or `不含 Web` resolve
+only against an unambiguous allowed dimension's `filter_values`; named slices
+such as `for the Fan plan` bind to the named allowed dimension (`subscription.plan`).
+Natural `NULL` constraints (`have a NULL score`) bind a mandatory `IS NULL`
+filter in `request.filters`, and `in calendar month N` requires
+`calendar.month_number` in the metric's `allowed_dimensions`. Unresolved
+qualifiers, unsupported regions/channels, partial month phrases (`3月上旬`), or
+unmatched secondary measures block the request for clarification rather than
+silently widening the population.
+
+For monthly change questions (`Why did ... increase/decrease/change ...`,
+`为什么...上升/下降/变化`), both entry points bind `intent: "diagnose"` and
+`output: "change_diagnosis"` over one additive governed metric, a single
+calendar month (or month-to-date window), and a monthly MoM or YoY baseline,
+selecting an allowed categorical breakdown when none was specified and refusing
+contradictory directions, percentage premises, or non-additive ratios.
+
+For example, `net revenue by region where sales_channel = 'Web' top 2` requires
+`store.region`, a mandatory `fact_order.sales_channel = 'Web'` predicate, and
+the first two groups by descending net revenue. The compiler adds dimension
+tie-breakers. A request to include all ties needs clarification. If the user
+asks for only the winning label, the metric can appear exclusively in the
+primary ordering expression. Its calculation, direction and row limit still
+require proof.
+
+- The candidate selector checks SQL before preview. The execution node repeats
+  the check after any repair. An unsupported governed result cannot be delivered
+  as verified. Empty or absent measure values yield an incomplete answer.
+- Date rules recognize explicit calendar quarters in either year order, named
+  English quarters, Chinese year-quarter/year-month/day expressions (including
+  spaced forms), and continuous single-year month ranges (`from January 2024 to
+  March 2024`, `between January and March 2024`, `2024 年 1 月至 3 月`), while
+  keeping non-range conjunctions (`March 2024 and January 2024`) separate and
+  rejecting reversed or impossible calendar dates. They compare the actual
+  window to the resolved dates, including the equivalent exclusive upper bound
+  on the following day. A filter hidden under an unrelated OR cannot discharge a
+  mandatory condition.
+- Bound requests currently support a direct single-measure SELECT and the
+  compiler's independent multi-measure aggregate scopes. Arbitrary derived
+  queries and ranked multi-measure requests require additional proof. The
+  lower-level lineage checks described above also serve unbound SQL inspection.
+- The planner checks the submitted plan against the current request, includes
+  the request in resume fingerprints and checks the delivered evidence again.
+  Every query continues to run through `DatabaseTool`.
+
+Run the paired positive and negative examples with:
+
+```bash
+LOG_LEVEL=CRITICAL .venv/bin/python -B -m unittest -q \
+  tests.test_bound_analysis_request tests.test_review_semantics tests.test_change_diagnosis
+```
+
+The [phase-one verification record](../progress.md) contains the exact commands
+and input versions. On the working tree based on `f95da20` with Python 3.12.11,
+SQLite 3.50.4 and SQLGlot 28.10.1, the 14 new regression tests passed.
+`./init.sh` ran 1,130 tests with 25 skips and no failures. `make check` passed
+13 of 13 checks and `make semantic-check` passed 86 of 86. The offline Tier-1
+gates passed 23 default tasks and 3 diagnostic tasks. These runs use scripted
+answers for model-dependent steps and measure workflow behavior.
+
 ## Validate a Model
 
 ```bash

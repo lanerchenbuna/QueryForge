@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   isFailureStatus,
   outcomeLabel,
@@ -15,8 +15,15 @@ import {
   buildTrustTrace,
   trustEvidenceCount,
 } from "../../lib/trust-trace";
+import {
+  chartSeries,
+  chartableMetrics,
+  readDiagnosis,
+  verificationBadge,
+} from "../../lib/change-diagnosis";
+import { DiagnosisView } from "./diagnosis-view";
 import { EXAMPLE_QUESTIONS } from "../sample-catalog";
-import { cn, Icon, PageHeader } from "../shared-ui";
+import { BrandLogo, cn, Icon, PageHeader } from "../shared-ui";
 import type {
   ConnectionState,
   DataDomain,
@@ -63,6 +70,18 @@ function StreamEvidenceLine({ state }: { state: StreamRunState | null }) {
   );
 }
 
+function toCsv(columns: string[], rows: (string | number)[][]): string {
+  const escapeCell = (cell: string | number | null | undefined) => {
+    if (cell == null) return "";
+    const text = String(cell);
+    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  return [
+    columns.map(escapeCell).join(","),
+    ...rows.map((row) => row.map(escapeCell).join(",")),
+  ].join("\n");
+}
+
 export function AskView({
   domain,
   hasSources,
@@ -106,6 +125,9 @@ export function AskView({
   connection: ConnectionState;
 }) {
   const [chartMode, setChartMode] = useState<"bar" | "table">("bar");
+  const [selectedMetric, setSelectedMetric] = useState<string>("");
+  const [csvCopied, setCsvCopied] = useState(false);
+
   if (!domain.isSample && domain.status !== "ready") {
     return (
       <div className="page domain-analysis-page">
@@ -159,14 +181,53 @@ export function AskView({
     );
   }
 
-  const maxValue = Math.max(
-    ...result.rows.map((row) => Number(row[1]) || 0),
-    1,
+  const diagnosis = result.provenance === "live" ? readDiagnosis(result.output) : null;
+  const availableMetrics = diagnosis
+    ? [diagnosis.metric]
+    : chartableMetrics(result.columns, result.rows);
+  const activeMetric =
+    availableMetrics.length > 1
+      ? availableMetrics.includes(selectedMetric)
+        ? selectedMetric
+        : availableMetrics[0]
+      : undefined;
+  const series = diagnosis
+    ? chartSeries(
+        ["Period", diagnosis.metric],
+        [
+          ["Baseline", diagnosis.baseline],
+          ["Current", diagnosis.current],
+        ],
+        diagnosis.metric,
+      )
+    : chartSeries(result.columns, result.rows, activeMetric);
+  const bars = chartMode === "bar" && series !== null;
+  const verdict = verificationBadge(result.output, result.provenance);
+  const numericColumnFlags = result.columns.map((_, colIndex) =>
+    result.rows.length > 0 &&
+    result.rows.every((row) => typeof row[colIndex] === "number" && Number.isFinite(row[colIndex])),
   );
 
   // Trust Trace is rebuilt from the real backend artifacts of this run.
   const trustTrace = buildTrustTrace(result.output, result.provenance);
   const evidenceCount = trustEvidenceCount(trustTrace);
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      if (!isRunning && query.trim()) {
+        void runQuery();
+      }
+    }
+  }
+
+  function copyCsv() {
+    if (!navigator.clipboard || !result.columns.length) return;
+    void navigator.clipboard.writeText(toCsv(result.columns, result.rows)).then(() => {
+      setCsvCopied(true);
+      window.setTimeout(() => setCsvCopied(false), 1800);
+    });
+  }
 
   return (
     <div className="ask-workspace">
@@ -177,7 +238,7 @@ export function AskView({
           </span>{" "}
           New analysis
         </button>
-        <div className="conversation-label">RECENT</div>
+        <div className="conversation-label">Recent</div>
         {runs.map((run) => (
           <button
             className="conversation-item"
@@ -209,13 +270,13 @@ export function AskView({
           <div>
             <div className="eyebrow">
               <span className="pulse-dot" />
-              {connection === "live" ? "LIVE ANALYSIS" : "INTERACTIVE DEMO"}
+              {connection === "live" ? "Live analysis" : "Interactive demo"}
             </div>
             <h1>Ask & Analyze</h1>
           </div>
           <div className="analysis-actions">
             <button className="secondary-button" onClick={downloadResult}>
-              ↓ Export
+              ↓ Export JSON
             </button>
           </div>
         </div>
@@ -227,14 +288,14 @@ export function AskView({
           <textarea
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Ask a business question…"
+            onKeyDown={handleComposerKeyDown}
+            placeholder="Ask a metric, breakdown, or monthly why question…"
             aria-label="Business question"
             rows={2}
           />
           <div className="composer-options">
             <span className="option-chip">{domain.name}</span>
-            <span className="option-chip">Auto complexity</span>
-            <span className="option-chip">Report on</span>
+            <span className="option-chip">Read only SQL</span>
             {connection === "live" && (
               <button
                 type="button"
@@ -256,13 +317,18 @@ export function AskView({
               </button>
             )}
           </div>
-          <button type="submit" disabled={isRunning || !query.trim()}>
+          <button type="submit" disabled={isRunning || !query.trim()} title="Submit question (⌘Enter)">
             {isRunning ? "Running…" : "Run"}
-            <span>↵</span>
+            <span>⌘↵</span>
           </button>
         </form>
 
         <div className="question-suggestions">
+          {domain.isSample && connection === "live" && (
+            <button onClick={() => void runQuery("Why did watch hours change in December 2024?")}>
+              Why did watch hours change in December 2024?
+            </button>
+          )}
           {EXAMPLE_QUESTIONS.slice(1).map((item) => (
             <button key={item} onClick={() => void runQuery(item)}>
               {item}
@@ -290,7 +356,7 @@ export function AskView({
                 {streamState?.headerProtocolVersion
                   ? `, header v${streamState.headerProtocolVersion}`
                   : ""}
-                ). Every item below comes from a received frame — no progress is
+                ). Every item below comes from a received frame; no progress is
                 simulated.
               </p>
               <div className="run-frame-list">
@@ -363,8 +429,8 @@ export function AskView({
               <h2>Building a governed answer</h2>
               <p>
                 {connection === "live"
-                  ? "Running (live request)… stages advance on real request milestones."
-                  : "Preparing demo evidence — this is not a live run."}
+                  ? "Running live request; stages advance on real request milestones."
+                  : "Preparing demo evidence; this is not a live run."}
               </p>
               <div className="run-stage-list">
                 {[
@@ -403,7 +469,9 @@ export function AskView({
                 data-status={result.status}
                 data-provenance={result.provenance}
               >
-                <div className="answer-avatar">QF</div>
+                <div className="answer-avatar">
+                  <BrandLogo size={20} />
+                </div>
                 <div className="answer-content">
                   <div className="answer-meta">
                     <strong>QueryForge</strong>
@@ -472,11 +540,19 @@ export function AskView({
             ) : (
               <>
                 <article className="answer-card">
-                  <div className="answer-avatar">QF</div>
+                  <div className="answer-avatar">
+                  <BrandLogo size={20} />
+                </div>
                   <div className="answer-content">
                     <div className="answer-meta">
                       <strong>QueryForge</strong>
-                      <span className="status-pill success">GOVERNED</span>
+                      <span
+                        className={cn("status-pill", verdict.tone)}
+                        data-verification={verdict.label}
+                        title={verdict.detail}
+                      >
+                        {verdict.label}
+                      </span>
                       {result.provenance === "demo" ? (
                         <span
                           className="status-pill demo"
@@ -497,39 +573,30 @@ export function AskView({
                       ) : null}
                       <small>{result.runId}</small>
                     </div>
-                    <p>{result.explanation}</p>
+                    {diagnosis ? (
+                      <DiagnosisView diagnosis={diagnosis} />
+                    ) : (
+                      <p>{result.explanation}</p>
+                    )}
                     {result.mode === "live-stream" ? (
                       <StreamEvidenceLine state={streamState} />
                     ) : null}
-                    <div className="answer-highlights">
-                      <div>
-                        <span>{result.columns[0] ?? "Column 1"}</span>
-                        <strong>{String(result.rows[0]?.[0] ?? "—")}</strong>
+                    {!diagnosis && result.columns.length > 0 && (
+                      <div className="answer-highlights">
+                        {result.columns.slice(0, 3).map((column, index) => (
+                          <div key={index}>
+                            <span>{column} · top row</span>
+                            <strong>
+                              {result.rows[0]?.[index] == null
+                                ? "NULL"
+                                : typeof result.rows[0][index] === "number"
+                                  ? result.rows[0][index].toLocaleString()
+                                  : String(result.rows[0][index])}
+                            </strong>
+                          </div>
+                        ))}
                       </div>
-                      <div>
-                        <span>{result.columns[1] ?? "Column 2"}</span>
-                        <strong>
-                          {typeof result.rows[0]?.[1] === "number"
-                            ? (result.rows[0][1] as number).toLocaleString()
-                            : String(result.rows[0]?.[1] ?? "—")}
-                        </strong>
-                      </div>
-                      <div>
-                        <span>{result.columns[2] ?? "Column 3"}</span>
-                        <strong>
-                          {result.rows.length &&
-                          result.rows.every(
-                            (row) => typeof row[2] === "number",
-                          )
-                            ? Math.max(
-                                ...result.rows.map(
-                                  (row) => Number(row[2]) || 0,
-                                ),
-                              ).toLocaleString()
-                            : "—"}
-                        </strong>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 </article>
 
@@ -542,87 +609,105 @@ export function AskView({
                             RESULT VISUALIZATION
                           </span>
                           <h2>
-                            {result.columns[1] ?? "Value"} by{" "}
-                            {result.columns[0] ?? "category"}
+                            {series
+                              ? series.metric + " by " + series.group
+                              : "Result structure"}
                           </h2>
                         </div>
-                        <div className="segmented small">
-                          <button
-                            className={cn(chartMode === "bar" && "active")}
-                            aria-pressed={chartMode === "bar"}
-                            onClick={() => setChartMode("bar")}
-                          >
-                            Bar
-                          </button>
-                          <button
-                            className={cn(chartMode === "table" && "active")}
-                            aria-pressed={chartMode === "table"}
-                            onClick={() => setChartMode("table")}
-                          >
-                            Table
-                          </button>
+                        <div className="chart-controls">
+                          {!diagnosis && availableMetrics.length > 1 && (
+                            <div
+                              className="segmented small metric-switcher"
+                              role="group"
+                              aria-label="Select metric to plot"
+                            >
+                              {availableMetrics.map((metricName) => (
+                                <button
+                                  key={metricName}
+                                  type="button"
+                                  className={cn(activeMetric === metricName && "active")}
+                                  aria-pressed={activeMetric === metricName}
+                                  onClick={() => {
+                                    setSelectedMetric(metricName);
+                                    setChartMode("bar");
+                                  }}
+                                >
+                                  {metricName}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {series && (
+                            <div className="segmented small">
+                              <button
+                                type="button"
+                                className={cn(bars && "active")}
+                                aria-pressed={bars}
+                                onClick={() => setChartMode("bar")}
+                              >
+                                Bar
+                              </button>
+                              <button
+                                type="button"
+                                className={cn(!bars && "active")}
+                                aria-pressed={!bars}
+                                onClick={() => setChartMode("table")}
+                              >
+                                Summary
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
-                      {chartMode === "bar" ? (
+                      {bars ? (
                         <div className="horizontal-chart">
-                          {result.rows.slice(0, 8).map((row, index) => {
-                            const value = Number(row[1]) || 0;
-                            return (
-                              <div
-                                className="horizontal-bar-row"
-                                key={`${row[0]}-${index}`}
-                              >
-                                <span>{String(row[0])}</span>
-                                <div>
-                                  <i
-                                    style={{
-                                      width: `${(value / maxValue) * 100}%`,
-                                    }}
-                                  />
-                                </div>
-                                <strong>{value.toLocaleString()}</strong>
+                          {series.points.slice(0, 8).map(({ label, value }, index) => (
+                            <div className="horizontal-bar-row" key={index}>
+                              <span title={label}>{label}</span>
+                              <div>
+                                <i
+                                  style={{
+                                    width: `${(value / series.max) * 100}%`,
+                                  }}
+                                />
                               </div>
-                            );
-                          })}
+                              <strong>{value.toLocaleString()}</strong>
+                            </div>
+                          ))}
                         </div>
                       ) : (
-                        <div className="result-table-wrap">
-                          <table className="result-data-table">
-                            <caption className="sr-only">
-                              Returned query results
-                            </caption>
-                            <thead>
-                              <tr>
-                                {result.columns.map((column, index) => (
-                                  <th key={`${column}-${index}`} scope="col">
-                                    {column}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {result.rows.map((row, index) => (
-                                <tr key={index}>
-                                  {row.map((value, column) => (
-                                    <td key={column}>
-                                      {value == null ? "NULL" : String(value)}
-                                    </td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                        <div className="result-structure-grid">
+                          {result.columns.map((column, colIndex) => (
+                            <div className="structure-column-card" key={`${column}-${colIndex}`}>
+                              <span className="structure-role">
+                                {numericColumnFlags[colIndex] ? "Numeric measure" : "Dimension / attribute"}
+                              </span>
+                              <strong>{column}</strong>
+                              <small>
+                                Sample:{" "}
+                                {result.rows[0]?.[colIndex] == null
+                                  ? "NULL"
+                                  : typeof result.rows[0][colIndex] === "number"
+                                    ? result.rows[0][colIndex].toLocaleString()
+                                    : String(result.rows[0][colIndex])}
+                              </small>
+                            </div>
+                          ))}
                         </div>
                       )}
                       <div className="chart-footnote">
                         <span>
                           <i className="legend-primary" />{" "}
-                          {result.columns[1] ?? "Value"}
+                          {bars ? series.metric : `${result.columns.length} projected column(s)`}
                         </span>
                         <span>
                           {result.provenance === "demo"
-                            ? "Demo sample data — not a live run"
-                            : `${result.rowCount} rows returned by the live run`}
+                            ? "Demo sample data; not a live run"
+                            : bars && diagnosis
+                              ? "Independent period totals"
+                              : bars && result.rows.length > 8
+                                ? "First 8 of " + result.rowCount + " rows"
+                                : `${result.rowCount} rows returned by the live run`}
                         </span>
                       </div>
                     </section>
@@ -631,10 +716,10 @@ export function AskView({
                       <div className="panel-heading">
                         <div>
                           <span className="panel-kicker">GENERATED SQL</span>
-                          <h2>Auditable query</h2>
+                          <h2>{diagnosis ? "Grouped query" : "Auditable query"}</h2>
                         </div>
                         <button className="copy-button" onClick={copySql}>
-                          ⧉ Copy
+                          ⧉ Copy SQL
                         </button>
                       </div>
                       <pre>
@@ -654,14 +739,34 @@ export function AskView({
                       </span>
                       <h2>Query result</h2>
                     </div>
-                    <span className="row-count">{result.rowCount} rows</span>
+                    <div className="table-header-actions">
+                      <span className="row-count">{result.rowCount} rows</span>
+                      {result.rows.length > 0 && (
+                        <button
+                          type="button"
+                          className="copy-button"
+                          onClick={copyCsv}
+                        >
+                          {csvCopied ? "✓ Copied CSV" : "⧉ Copy CSV"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="result-table-scroll">
-                    <table>
+                    <table className="result-data-table">
+                      <caption className="sr-only">
+                        Returned query results
+                      </caption>
                       <thead>
                         <tr>
-                          {result.columns.map((column) => (
-                            <th key={column}>{column}</th>
+                          {result.columns.map((column, colIndex) => (
+                            <th
+                              key={`${column}-${colIndex}`}
+                              scope="col"
+                              className={cn(numericColumnFlags[colIndex] && "num-cell")}
+                            >
+                              {column}
+                            </th>
                           ))}
                         </tr>
                       </thead>
@@ -669,10 +774,17 @@ export function AskView({
                         {result.rows.map((row, index) => (
                           <tr key={index}>
                             {row.map((cell, cellIndex) => (
-                              <td key={cellIndex}>
-                                {typeof cell === "number"
-                                  ? cell.toLocaleString()
-                                  : cell}
+                              <td
+                                key={cellIndex}
+                                className={cn(numericColumnFlags[cellIndex] && "num-cell")}
+                              >
+                                {cell == null ? (
+                                  <span className="null-cell">NULL</span>
+                                ) : typeof cell === "number" ? (
+                                  cell.toLocaleString()
+                                ) : (
+                                  String(cell)
+                                )}
                               </td>
                             ))}
                           </tr>
@@ -681,7 +793,7 @@ export function AskView({
                     </table>
                     {result.rows.length ? null : (
                       <p className="result-empty-note">
-                        Empty result set returned by the live run — no demo rows
+                        Empty result set returned by the live run; no demo rows
                         were substituted.
                       </p>
                     )}
@@ -725,12 +837,12 @@ export function AskView({
               <p>
                 {DEMO_TRUST_NOTICE}
                 <small>
-                  Sample copy only — every score below is unevaluated.
+                  Sample copy only; every score below is unevaluated.
                 </small>
               </p>
             </div>
             <div className="trust-section">
-              <span className="trust-section-label">DEMO EVIDENCE</span>
+              <span className="trust-section-label">Demo evidence</span>
               {trustTrace.rows.map((row) => (
                 <div
                   className="policy-check unevidenced"
@@ -744,7 +856,7 @@ export function AskView({
               ))}
             </div>
             <div className="trust-section">
-              <span className="trust-section-label">JOIN PATH · SAMPLE</span>
+              <span className="trust-section-label">Join path · sample</span>
               <div className="mini-path">
                 <span>Watch</span>
                 <i>→</i>
@@ -761,7 +873,7 @@ export function AskView({
               </div>
             </div>
             <div className="trust-section">
-              <span className="trust-section-label">QUALITY · SAMPLE</span>
+              <span className="trust-section-label">Quality · sample</span>
               <div className="quality-score">
                 <div>
                   <strong>96</strong>
@@ -769,14 +881,14 @@ export function AskView({
                 </div>
                 <p>
                   Sample result quality
-                  <small>Demo copy — no live evaluation was performed</small>
+                  <small>Demo copy; no live evaluation was performed</small>
                 </p>
               </div>
             </div>
           </>
         ) : (
           <div className="trust-section">
-            <span className="trust-section-label">RUN EVIDENCE</span>
+            <span className="trust-section-label">Run evidence</span>
             {trustTrace.rows.map((row) => (
               <div
                 className={cn("policy-check", !row.evidence && "unevidenced")}

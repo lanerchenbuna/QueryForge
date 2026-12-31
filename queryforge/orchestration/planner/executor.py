@@ -27,6 +27,7 @@ from queryforge.core.observability import (
     sanitize_attributes,
     stable_digest,
 )
+from queryforge.domain.analysis import AnalysisRequest
 from queryforge.domain.semantic.model import SemanticModelLoader
 from queryforge.domain.semantic.periods import (
     period_bounds,
@@ -111,6 +112,7 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
         lease_ttl_seconds: float = 60.0,
         cancel_check: Callable[[], bool] | None = None,
         force_resume: bool = False,
+        analysis_request: AnalysisRequest | None = None,
         compile_spec: bool = True,
         evidence_layer: bool = True,
         span_recorder: SpanRecorder | None = None,
@@ -133,6 +135,7 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
         self.lease_ttl_seconds = max(float(lease_ttl_seconds), 1.0)
         self.cancel_check = cancel_check
         self.force_resume = force_resume
+        self.analysis_request = analysis_request
         self.compile_spec = bool(compile_spec)
         self.evidence_layer = bool(evidence_layer)
         self.span_recorder = span_recorder
@@ -862,6 +865,29 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
         metric_ids = list(step.inputs.get("metric_ids") or [metric_name])
         filters = [str(item["expression"]) for item in (step.inputs.get("filters") or [])]
         spec: QuerySpec | None = None
+        request = self.analysis_request
+        if request:
+            # Caller-supplied plans and restored journals must satisfy the same
+            # obligations as the freshly planned query, before any metric SQL.
+            mismatch = []
+            if request.is_blocked or metric_ids != request.metric_ids or metric_name != metric_ids[0]:
+                mismatch.append("metrics")
+            if (request.dimensions and step.inputs.get("result_role") != "metric_totals"
+                    and not state.replans and request.dimensions != dimensions):
+                mismatch.append("dimensions")
+            if filters != [f["expression"] for f in request.filters]:
+                mismatch.append("filters")
+            if (step.inputs.get("order_by"), step.inputs.get("order_direction")) != (
+                request.order_by, request.order_direction
+            ) or (request.top_n is not None and limit != request.top_n):
+                mismatch.append("ranking")
+            if (step.inputs.get("time_grain") != request.time_grain
+                    or step.inputs.get("comparison_baseline") != request.comparison_baseline):
+                mismatch.append("time")
+            if explicit_sql:
+                mismatch.append("explicit_sql")
+            if mismatch:
+                raise ToolDenied("request_incomplete: " + ", ".join(mismatch), tool="query_metric")
         if explicit_sql:
             governed = context.semantic_model.model if context.semantic_model else None
             if governed and any(m.ratio for m in governed.metrics if m.name in metric_ids):
@@ -871,6 +897,7 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
             if (
                 filters
                 or len(metric_ids) > 1
+                or step.inputs.get("order_by")
                 or step.inputs.get("time_grain")
                 or getattr(context, "date_context", None)
             ):
@@ -888,6 +915,8 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
                 resolution,
                 metric_ids=metric_ids,
                 user_filters=filters,
+                order_by=step.inputs.get("order_by"),
+                order_direction=step.inputs.get("order_direction"),
                 time_grain=step.inputs.get("time_grain"),
                 comparison_baseline=step.inputs.get("comparison_baseline"),
             )
@@ -927,7 +956,7 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
                             raise UnsupportedAnalysisError(
                                 "incomplete_period: requested window extends outside complete coverage"
                             )
-            if spec.evidence.get("metric_ctes"):
+            if request or spec.evidence.get("metric_ctes"):
                 selected = [
                     MetricMatch(
                         matched_term=name,
@@ -940,6 +969,10 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
                 verdict = SemanticSQLValidator(
                     context.semantic_model,
                     selected,
+                    # Totals and drill-downs have different working dimensions.
+                    # The final composition separately checks the original grain.
+                    request=request.model_copy(update={"dimensions": dimensions, "label_only": False})
+                    if request else None,
                     requested_dimensions=dimensions,
                     date_context=getattr(context, "date_context", None),
                     time_grain=spec.time_grain,
@@ -948,7 +981,7 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
                     dialect=dialect,
                 ).validate(sql)
                 if verdict.status != "passed":
-                    raise UnsupportedAnalysisError(verdict.error_message())
+                    raise UnsupportedAnalysisError(verdict.summary())
             for validation_sql in spec.evidence.get("time_validations", []):
                 observation = self._execute_sql(
                     "execute_sql", validation_sql, context=context, step=step
@@ -1191,6 +1224,8 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
         *,
         metric_ids: list[str] | None = None,
         user_filters: list[str] | None = None,
+        order_by: str | None = None,
+        order_direction: str | None = None,
         time_grain: str | None = None,
         comparison_baseline: str | None = None,
     ) -> QuerySpec | None:
@@ -1236,6 +1271,8 @@ class AnalysisExecutor(_ExecutorDiagnosticsMixin):
             date_context=getattr(context, "date_context", None),
             limit=limit,
             user_filters=user_filters,
+            order_by_key=order_by,
+            order_direction=order_direction,
             time_grain=time_grain,
             comparison_baseline=comparison_baseline,
             dialect=_dialect_for_tool_context(context),

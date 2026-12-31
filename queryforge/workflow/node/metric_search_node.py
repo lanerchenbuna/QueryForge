@@ -7,7 +7,10 @@ import re
 
 from queryforge.workflow.node.base import Node
 from queryforge.core.schemas.models import Context, NodeResult
+from queryforge.domain.analysis import time_range_text
+from queryforge.domain.analysis.binding import bind_request
 from queryforge.domain.semantic import SemanticModelLoader
+from queryforge.domain.semantic.sql_ast_index import dialect_for_context
 
 
 LOGGER = logging.getLogger("queryforge.metrics")
@@ -41,13 +44,23 @@ class MetricSearchNode(Node):
     def _match_metrics(self, context: Context) -> NodeResult:
         assert context.semantic_model is not None
         model = context.semantic_model.model
-        context.metric_matches = SemanticModelLoader.match_metrics(
-            model, context.task.question
+        request, context.metric_matches = bind_request(
+            context.task.question, context.semantic_model, intent="ask_sql", dialect=dialect_for_context(context),
+            date_expressions=tuple(r.expression for r in context.date_context.ranges) if context.date_context else (),
         )
         if not context.metric_matches:
             return self.success("No structured metric matched; treating as a field query")
 
-        requested_dimensions = self._requested_group_dimensions(context)
+        if context.date_context and context.date_context.source == "llm":
+            request.status = "blocked"
+            request.unresolved_questions.append("unsupported_time_window: confirm the proposed calendar dates")
+        elif context.date_context and context.date_context.ranges:
+            request.time_range = time_range_text(context.date_context.model_dump(mode="json"))
+        elif request.time_range:
+            request.status = "blocked"
+            request.unresolved_questions.append("unsupported_time_window:" + request.time_range)
+        context.analysis_request = request
+        requested_dimensions = request.dimensions
         context.metric_requested_dimensions = requested_dimensions
         context.metric_join_paths = []
         invalid: list[str] = []
@@ -189,66 +202,3 @@ class MetricSearchNode(Node):
             if note not in degradation:
                 degradation.append(note)
             LOGGER.warning("metric_requirement_gap tables=%s", ",".join(missing))
-
-    @classmethod
-    def _requested_group_dimensions(cls, context: Context) -> list[str]:
-        assert context.semantic_model is not None
-        question = SemanticModelLoader._normalize(context.task.question)
-        table_to_entity = {
-            entity.table: entity.name
-            for entity in context.semantic_model.model.entities
-        }
-        base_entities = {
-            match.metric.entity for match in context.metric_matches
-        }
-        allowed_dimensions = {
-            dimension
-            for match in context.metric_matches
-            for dimension in match.metric.allowed_dimensions
-        }
-        requested: list[str] = []
-        grouped_candidates: dict[str, list[str]] = {}
-        for match in context.semantic_model.matches:
-            if match.kind != "dimension":
-                continue
-            term = SemanticModelLoader._normalize(match.term)
-            english_pattern = re.compile(
-                rf"\b(?:by|per|grouped by|broken down by)\s+(?:the\s+)?"
-                rf"(?:[a-z0-9_]+\s+){{0,2}}{re.escape(term)}\b"
-            )
-            chinese_grouping = any(
-                re.search(re.escape(marker) + r".{0,12}" + re.escape(term), question)
-                for marker in ("按", "依照", "根据")
-            )
-            if not english_pattern.search(question) and not chinese_grouping:
-                continue
-            entity_name = table_to_entity.get(match.table)
-            if entity_name:
-                reference = f"{entity_name}.{match.semantic_name}"
-                grouped_candidates.setdefault(term, []).append(reference)
-        selected_terms = [
-            term
-            for term in grouped_candidates
-            if not any(
-                term != other
-                and f" {term} " in f" {other} "
-                for other in grouped_candidates
-            )
-        ]
-        for term in selected_terms:
-            candidates = grouped_candidates[term]
-            preferred = [
-                reference
-                for reference in candidates
-                if reference.split(".", 1)[0] in base_entities
-            ]
-            if not preferred:
-                preferred = [
-                    reference
-                    for reference in candidates
-                    if reference in allowed_dimensions
-                ]
-            for reference in preferred or candidates[:1]:
-                if reference not in requested:
-                    requested.append(reference)
-        return requested

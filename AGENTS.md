@@ -15,6 +15,8 @@ Before writing code:
 3. **Run `./init.sh`** — checks the environment, runs the full offline test suite, reports
    repository state. Exits non-zero on failure.
 4. **Read the routed docs** for the area you are touching (see "Where Facts Live")
+5. For tracked work, check `feature_list.json`, `progress.md` and `session-handoff.md`.
+   Check dependencies before editing.
 
 If baseline verification fails, **repair that first**. Do not add scope on top of a red baseline.
 
@@ -42,11 +44,23 @@ These are load-bearing. Any change that weakens them is a regression, not a refa
 
 - **No completion claim without evidence.** Run the relevant verification command and report
   its actual output. "Should work" is not evidence.
+- **One feature at a time.** Finish or hand off the active feature before starting another.
 - **Stay in scope.** Do not opportunistically refactor unrelated modules.
 - **Prefer existing mechanisms over new ones.** Tool permissions, `PlanValidator`, the
   ablation switches, the evidence layer and journal/resume already exist — check before
   adding a mechanism.
 - **Leave the repo verifiable.** `./init.sh` must pass when you stop.
+
+## Definition of Done
+
+For a tracked feature, verify its acceptance criteria against the actual outputs.
+Record the commands, results and remaining limitations in `progress.md` before
+marking it done in `feature_list.json`.
+
+## End of Session
+
+Review the diff for unrelated changes. Update `session-handoff.md` with the
+current objective, verification evidence, blockers and next step.
 
 ## Verification Commands
 

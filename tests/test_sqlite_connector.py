@@ -59,6 +59,28 @@ class SQLiteConnectorTest(unittest.TestCase):
             ],
         )
 
+    def test_schema_resolves_implicit_primary_key_foreign_key(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        connection.execute("CREATE TABLE customers (CustomerID INTEGER PRIMARY KEY)")
+        connection.execute(
+            "CREATE TABLE yearmonth (id INTEGER PRIMARY KEY, CustomerID INTEGER, "
+            "FOREIGN KEY (CustomerID) REFERENCES customers)"
+        )
+        connection.commit()
+        connection.close()
+        with SQLiteConnector(str(self.database_path)) as connector:
+            schema = connector.describe_table("yearmonth")
+        self.assertEqual(
+            [foreign_key.model_dump() for foreign_key in schema.foreign_keys],
+            [
+                {
+                    "column": "CustomerID",
+                    "referenced_table": "customers",
+                    "referenced_column": "CustomerID",
+                }
+            ],
+        )
+
     def test_finds_question_matching_values(self) -> None:
         with SQLiteConnector(str(self.database_path)) as connector:
             values = connector.find_matching_values(

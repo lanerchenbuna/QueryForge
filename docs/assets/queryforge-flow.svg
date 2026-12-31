@@ -1,171 +1,154 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="570" viewBox="0 0 1400 570" role="img" aria-labelledby="title desc">
-  <title id="title">QueryForge runtime architecture</title>
-  <desc id="desc">Animated architecture diagram showing a request flowing through analysis, candidate generation, governance, execution, quality checks, and delivery.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="540" viewBox="0 0 1400 540" role="img" aria-labelledby="flow-title flow-desc">
+  <title id="flow-title">QueryForge Governed Architecture</title>
+  <desc id="flow-desc">Request routing from Studio, CLI, REST/SSE, and MCP through bound analysis request, candidate compilation, AST and semantic gates, single DatabaseTool execution, reconciliation, and evidence delivery.</desc>
   <defs>
-    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#080C19"/>
-      <stop offset=".48" stop-color="#10182C"/>
-      <stop offset="1" stop-color="#07131D"/>
-    </linearGradient>
-    <linearGradient id="pipe" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#A78BFA"/>
-      <stop offset=".52" stop-color="#60A5FA"/>
-      <stop offset="1" stop-color="#2DD4BF"/>
-    </linearGradient>
-    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#131E39"/>
-      <stop offset="1" stop-color="#0C1429"/>
-    </linearGradient>
-    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
-      <circle cx="1" cy="1" r="1" fill="#93C5FD" fill-opacity=".08"/>
+    <pattern id="archGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#313131"/>
     </pattern>
-    <filter id="glow2" x="-80%" y="-80%" width="260%" height="260%">
-      <feGaussianBlur stdDeviation="5" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
-      <path d="M0 0v6l7-3Z" fill="#60A5FA"/>
+    <marker id="arrowHead" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 L7 3.5 L0 7 Z" fill="#86C3A3"/>
     </marker>
-    <path id="mainFlow" d="M100 268 H1280"/>
-    <path id="semanticFlow" d="M420 120 V195"/>
-    <path id="policyFlow" d="M780 120 V195"/>
-    <path id="historyFlow" d="M600 450 V344"/>
-    <path id="repairFlow" d="M960 327 C960 420 690 420 690 344"/>
+    <marker id="mutedArrow" markerWidth="8" markerHeight="8" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 L7 3.5 L0 7 Z" fill="#666666"/>
+    </marker>
+    <path id="spine" d="M 186 270 L 1204 270"/>
+    <path id="repairArc" d="M 1070 338 C 1070 426, 510 426, 510 338"/>
   </defs>
 
-  <rect width="1400" height="570" rx="24" fill="url(#bg2)"/>
-  <rect width="1400" height="570" rx="24" fill="url(#dots)"/>
-  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
-    <text x="60" y="62" fill="#F8FAFC" font-size="24" font-weight="720">Governed runtime</text>
-    <text x="60" y="88" fill="#64748B" font-size="13" letter-spacing="1.5">DETERMINISTIC ROUTING · BOUNDED AI · READ-ONLY EXECUTION</text>
-    <g transform="translate(1185 48)">
-      <circle cx="0" cy="0" r="5" fill="#2DD4BF" filter="url(#glow2)">
-        <animate attributeName="opacity" values=".35;1;.35" dur="1.8s" repeatCount="indefinite"/>
+  <rect width="1400" height="540" rx="24" fill="#181818"/>
+  <rect width="1400" height="540" rx="24" fill="url(#archGrid)"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Geist', 'Segoe UI', sans-serif">
+    <!-- Header -->
+    <text x="56" y="56" fill="#F7F7F8" font-size="22" font-weight="600" letter-spacing="-0.4">Governed runtime lifecycle</text>
+    <text x="56" y="80" fill="#8E8E93" font-size="12" font-family="ui-monospace, SFMono-Regular, monospace" letter-spacing="0.8">SINGLE SQL EXECUTION BOUNDARY · DETERMINISTIC PROOF · FAIL-CLOSED OUTCOMES</text>
+
+    <g transform="translate(1148, 36)">
+      <rect width="196" height="32" rx="16" fill="#1F1F1F" stroke="#313131"/>
+      <circle cx="18" cy="16" r="4" fill="#86C3A3">
+        <animate attributeName="opacity" values="0.4;1;0.4" dur="2.2s" repeatCount="indefinite"/>
       </circle>
-      <text x="14" y="5" fill="#94A3B8" font-size="12" letter-spacing="1">TRACE ACTIVE</text>
+      <text x="32" y="20" fill="#D1D1D6" font-size="11" font-family="ui-monospace, SFMono-Regular, monospace">EVIDENCE TRACE ACTIVE</text>
     </g>
 
-    <g>
-      <use href="#mainFlow" fill="none" stroke="#1E3A5F" stroke-width="4"/>
-      <use href="#mainFlow" fill="none" stroke="url(#pipe)" stroke-width="2" stroke-dasharray="10 12" marker-end="url(#arrow)">
-        <animate attributeName="stroke-dashoffset" from="0" to="-44" dur="2s" repeatCount="indefinite"/>
-      </use>
-      <circle r="5" fill="#E0E7FF" filter="url(#glow2)">
-        <animateMotion dur="8s" repeatCount="indefinite"><mpath href="#mainFlow"/></animateMotion>
-      </circle>
-      <circle r="4" fill="#67E8F9" filter="url(#glow2)">
-        <animateMotion dur="8s" begin="-4s" repeatCount="indefinite"><mpath href="#mainFlow"/></animateMotion>
-      </circle>
+    <!-- Top Governance Inputs -->
+    <g transform="translate(306, 108)">
+      <rect width="248" height="58" rx="12" fill="#1F1F1F" stroke="#313131"/>
+      <circle cx="22" cy="29" r="5" fill="#86C3A3"/>
+      <text x="38" y="25" fill="#F7F7F8" font-size="13" font-weight="600">Published semantic contract</text>
+      <text x="38" y="43" fill="#8E8E93" font-size="11" font-family="ui-monospace, SFMono-Regular, monospace">entities · metrics · join_paths · values</text>
     </g>
+    <line x1="430" y1="166" x2="430" y2="202" stroke="#86C3A3" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrowHead)"/>
 
-    <g transform="translate(42 221)">
-      <rect width="142" height="94" rx="18" fill="url(#card)" stroke="#8B5CF6" stroke-opacity=".65"/>
-      <circle cx="28" cy="28" r="13" fill="#8B5CF6" fill-opacity=".16" stroke="#A78BFA"/>
-      <path d="M22 28h12M28 22v12" stroke="#C4B5FD" stroke-width="1.5"/>
-      <text x="50" y="33" fill="#F1F5F9" font-size="15" font-weight="650">Request</text>
-      <text x="20" y="62" fill="#94A3B8" font-size="11">CLI · API · MCP</text>
-      <text x="20" y="79" fill="#64748B" font-size="10">Natural language</text>
+    <g transform="translate(656, 108)">
+      <rect width="248" height="58" rx="12" fill="#1F1F1F" stroke="#313131"/>
+      <circle cx="22" cy="29" r="5" fill="#86C3A3"/>
+      <text x="38" y="25" fill="#F7F7F8" font-size="13" font-weight="600">Named SQL security policy</text>
+      <text x="38" y="43" fill="#8E8E93" font-size="11" font-family="ui-monospace, SFMono-Regular, monospace">read_only · allowlists · join/row caps</text>
     </g>
+    <line x1="780" y1="166" x2="780" y2="194" stroke="#86C3A3" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrowHead)"/>
 
-    <g transform="translate(218 207)">
-      <rect width="162" height="122" rx="18" fill="url(#card)" stroke="#8B5CF6" stroke-opacity=".45"/>
-      <text x="20" y="31" fill="#C4B5FD" font-size="10" letter-spacing="1.5">01 · ANALYSIS</text>
-      <text x="20" y="59" fill="#F8FAFC" font-size="16" font-weight="650">Route &amp; scope</text>
-      <path d="M20 74h122" stroke="#334155"/>
-      <text x="20" y="94" fill="#94A3B8" font-size="11">Schema linking</text>
-      <text x="20" y="110" fill="#64748B" font-size="10">Complexity · Skills</text>
-    </g>
-
-    <g transform="translate(414 207)">
-      <rect width="162" height="122" rx="18" fill="url(#card)" stroke="#6366F1" stroke-opacity=".55"/>
-      <text x="20" y="31" fill="#A5B4FC" font-size="10" letter-spacing="1.5">02 · CANDIDATE</text>
-      <text x="20" y="59" fill="#F8FAFC" font-size="16" font-weight="650">Generate SQL</text>
-      <path d="M20 74h122" stroke="#334155"/>
-      <text x="20" y="94" fill="#94A3B8" font-size="11">1–3 candidates</text>
-      <text x="20" y="110" fill="#64748B" font-size="10">Bounded tool loop</text>
-    </g>
-
-    <g transform="translate(610 195)">
-      <rect width="170" height="146" rx="20" fill="#101B32" stroke="#60A5FA" stroke-width="1.5"/>
-      <rect x="6" y="6" width="158" height="134" rx="16" fill="none" stroke="#60A5FA" stroke-opacity=".12"/>
-      <g transform="translate(20 18)">
-        <path d="M16 0 30 8v17L16 34 2 25V8Z" fill="#60A5FA" fill-opacity=".15" stroke="#60A5FA"/>
-        <path d="m10 17 4 4 9-10" fill="none" stroke="#93C5FD" stroke-width="2"/>
-      </g>
-      <text x="62" y="39" fill="#BFDBFE" font-size="10" letter-spacing="1.5">03 · GOVERN</text>
-      <text x="20" y="72" fill="#F8FAFC" font-size="17" font-weight="700">AST policy gate</text>
-      <path d="M20 88h130" stroke="#334155"/>
-      <text x="20" y="108" fill="#94A3B8" font-size="11">Read-only · Scope</text>
-      <text x="20" y="125" fill="#94A3B8" font-size="11">Shape · Functions</text>
-    </g>
-
-    <g transform="translate(814 207)">
-      <rect width="162" height="122" rx="18" fill="url(#card)" stroke="#22D3EE" stroke-opacity=".48"/>
-      <text x="20" y="31" fill="#67E8F9" font-size="10" letter-spacing="1.5">04 · EXECUTE</text>
-      <text x="20" y="59" fill="#F8FAFC" font-size="16" font-weight="650">SQLite RO</text>
-      <path d="M20 74h122" stroke="#334155"/>
-      <text x="20" y="94" fill="#94A3B8" font-size="11">Revalidate policy</text>
-      <text x="20" y="110" fill="#64748B" font-size="10">Bounded result set</text>
-    </g>
-
-    <g transform="translate(1010 207)">
-      <rect width="162" height="122" rx="18" fill="url(#card)" stroke="#2DD4BF" stroke-opacity=".5"/>
-      <text x="20" y="31" fill="#5EEAD4" font-size="10" letter-spacing="1.5">05 · COMPLETE</text>
-      <text x="20" y="59" fill="#F8FAFC" font-size="16" font-weight="650">Reflect &amp; QA</text>
-      <path d="M20 74h122" stroke="#334155"/>
-      <text x="20" y="94" fill="#94A3B8" font-size="11">Repair if needed</text>
-      <text x="20" y="110" fill="#64748B" font-size="10">Quality evidence</text>
-    </g>
-
-    <g transform="translate(1206 221)">
-      <rect width="152" height="94" rx="18" fill="#0D2228" stroke="#2DD4BF" stroke-opacity=".65"/>
-      <circle cx="29" cy="28" r="13" fill="#2DD4BF" fill-opacity=".12" stroke="#2DD4BF"/>
-      <path d="m23 28 4 4 8-10" fill="none" stroke="#5EEAD4" stroke-width="2"/>
-      <text x="50" y="33" fill="#F1F5F9" font-size="15" font-weight="650">Deliver</text>
-      <text x="20" y="62" fill="#94A3B8" font-size="11">JSON · SSE · HTML</text>
-      <text x="20" y="79" fill="#64748B" font-size="10">Artifacts · Trace</text>
-    </g>
-
-    <g transform="translate(322 105)">
-      <rect width="196" height="56" rx="14" fill="#15152C" stroke="#8B5CF6" stroke-opacity=".4"/>
-      <circle cx="24" cy="28" r="7" fill="#A78BFA"/>
-      <text x="42" y="25" fill="#DDD6FE" font-size="12" font-weight="650">Semantic layer</text>
-      <text x="42" y="42" fill="#64748B" font-size="10">metrics · grain · joins</text>
-    </g>
-    <use href="#semanticFlow" fill="none" stroke="#8B5CF6" stroke-width="1.5" stroke-dasharray="5 6">
-      <animate attributeName="stroke-dashoffset" from="0" to="-22" dur="1.8s" repeatCount="indefinite"/>
+    <!-- Animated Spine -->
+    <use href="#spine" stroke="#272727" stroke-width="3"/>
+    <use href="#spine" stroke="#86C3A3" stroke-width="1.75" stroke-dasharray="8 10">
+      <animate attributeName="stroke-dashoffset" from="0" to="-36" dur="2.2s" repeatCount="indefinite"/>
     </use>
+    <circle r="4" fill="#86C3A3">
+      <animateMotion dur="6.5s" repeatCount="indefinite"><mpath href="#spine"/></animateMotion>
+    </circle>
 
-    <g transform="translate(682 105)">
-      <rect width="196" height="56" rx="14" fill="#101B32" stroke="#60A5FA" stroke-opacity=".45"/>
-      <circle cx="24" cy="28" r="7" fill="#60A5FA"/>
-      <text x="42" y="25" fill="#BFDBFE" font-size="12" font-weight="650">Security policy</text>
-      <text x="42" y="42" fill="#64748B" font-size="10">tables · columns · budgets</text>
+    <!-- Node 0: Transports -->
+    <g transform="translate(44, 218)">
+      <rect width="142" height="104" rx="14" fill="#1F1F1F" stroke="#313131"/>
+      <text x="18" y="28" fill="#8E8E93" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">TRANSPORTS</text>
+      <text x="18" y="52" fill="#F7F7F8" font-size="15" font-weight="600">Surfaces</text>
+      <line x1="18" y1="64" x2="124" y2="64" stroke="#272727"/>
+      <text x="18" y="82" fill="#D1D1D6" font-size="11">Studio · CLI</text>
+      <text x="18" y="96" fill="#8E8E93" font-size="11">REST/SSE · MCP</text>
     </g>
-    <use href="#policyFlow" fill="none" stroke="#60A5FA" stroke-width="1.5" stroke-dasharray="5 6">
-      <animate attributeName="stroke-dashoffset" from="0" to="-22" dur="1.8s" repeatCount="indefinite"/>
-    </use>
 
-    <g transform="translate(501 450)">
-      <rect width="198" height="56" rx="14" fill="#0D1D2C" stroke="#22D3EE" stroke-opacity=".35"/>
-      <circle cx="24" cy="28" r="7" fill="#22D3EE"/>
-      <text x="42" y="25" fill="#CFFAFE" font-size="12" font-weight="650">Context memory</text>
-      <text x="42" y="42" fill="#64748B" font-size="10">history · vectors · sessions</text>
+    <!-- Stage 01: Analysis & Binding -->
+    <g transform="translate(216, 204)">
+      <rect width="184" height="132" rx="14" fill="#1F1F1F" stroke="#313131"/>
+      <text x="18" y="28" fill="#86C3A3" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">01 · ANALYSIS</text>
+      <text x="18" y="54" fill="#F7F7F8" font-size="15" font-weight="600">Bind &amp; route</text>
+      <line x1="18" y1="68" x2="166" y2="68" stroke="#272727"/>
+      <text x="18" y="88" fill="#D1D1D6" font-size="11.5">Bound AnalysisRequest</text>
+      <text x="18" y="106" fill="#8E8E93" font-size="11">Dates · natural slices</text>
+      <text x="18" y="122" fill="#8E8E93" font-size="11">Clarify unknowns early</text>
     </g>
-    <use href="#historyFlow" fill="none" stroke="#22D3EE" stroke-width="1.5" stroke-dasharray="5 6">
-      <animate attributeName="stroke-dashoffset" from="0" to="-22" dur="1.8s" repeatCount="indefinite"/>
-    </use>
 
-    <use href="#repairFlow" fill="none" stroke="#2DD4BF" stroke-opacity=".55" stroke-width="1.5" stroke-dasharray="7 7" marker-end="url(#arrow)">
-      <animate attributeName="stroke-dashoffset" from="0" to="28" dur="2.2s" repeatCount="indefinite"/>
-    </use>
-    <text x="790" y="430" fill="#5EEAD4" font-size="10" letter-spacing="1.2">BOUNDED REPAIR</text>
-
-    <g transform="translate(58 523)">
-      <rect width="1284" height="1" fill="url(#pipe)" opacity=".3"/>
-      <text x="0" y="27" fill="#475569" font-size="10" letter-spacing="1.3">EVERY STAGE EMITS STATE · EVIDENCE · ARTIFACTS · OBSERVABILITY EVENTS</text>
-      <text x="1184" y="27" fill="#64748B" font-size="10" text-anchor="end">QUERYFORGE</text>
+    <!-- Stage 02: Candidate / Planner -->
+    <g transform="translate(428, 204)">
+      <rect width="184" height="132" rx="14" fill="#1F1F1F" stroke="#313131"/>
+      <text x="18" y="28" fill="#86C3A3" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">02 · CANDIDATE</text>
+      <text x="18" y="54" fill="#F7F7F8" font-size="15" font-weight="600">Propose or plan</text>
+      <line x1="18" y1="68" x2="166" y2="68" stroke="#272727"/>
+      <text x="18" y="88" fill="#D1D1D6" font-size="11.5">QuerySpecCompiler</text>
+      <text x="18" y="106" fill="#8E8E93" font-size="11">NL2SQL / Tool Loop</text>
+      <text x="18" y="122" fill="#8E8E93" font-size="11">Change diagnosis plan</text>
     </g>
+
+    <!-- Stage 03: Deterministic Proof Gate (Emphasized) -->
+    <g transform="translate(640, 196)">
+      <rect width="196" height="148" rx="16" fill="#1F1F1F" stroke="#46926B" stroke-width="1.5"/>
+      <rect x="6" y="6" width="184" height="136" rx="12" fill="none" stroke="#86C3A3" stroke-opacity="0.16"/>
+      <text x="20" y="30" fill="#86C3A3" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">03 · GOVERNANCE GATE</text>
+      <text x="20" y="56" fill="#F7F7F8" font-size="16" font-weight="600">AST &amp; semantic proof</text>
+      <line x1="20" y1="70" x2="176" y2="70" stroke="#272727"/>
+      <text x="20" y="90" fill="#F7F7F8" font-size="11.5">SQLPolicyEngine (AST)</text>
+      <text x="20" y="108" fill="#D1D1D6" font-size="11">SemanticSQLValidator</text>
+      <text x="20" y="126" fill="#8E8E93" font-size="11">Mandatory filters &amp; grain</text>
+    </g>
+
+    <!-- Stage 04: Execution Boundary -->
+    <g transform="translate(864, 204)">
+      <rect width="164" height="132" rx="14" fill="#1F1F1F" stroke="#313131"/>
+      <text x="18" y="28" fill="#86C3A3" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">04 · EXECUTION</text>
+      <text x="18" y="54" fill="#F7F7F8" font-size="15" font-weight="600">DatabaseTool</text>
+      <line x1="18" y1="68" x2="146" y2="68" stroke="#272727"/>
+      <text x="18" y="88" fill="#D1D1D6" font-size="11.5">Read-only engines</text>
+      <text x="18" y="106" fill="#8E8E93" font-size="11">SQLite · DuckDB</text>
+      <text x="18" y="122" fill="#8E8E93" font-size="11">PostgreSQL</text>
+    </g>
+
+    <!-- Stage 05: Reconcile & QA -->
+    <g transform="translate(1054, 204)">
+      <rect width="150" height="132" rx="14" fill="#1F1F1F" stroke="#313131"/>
+      <text x="18" y="28" fill="#86C3A3" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">05 · COMPLETE</text>
+      <text x="18" y="54" fill="#F7F7F8" font-size="15" font-weight="600">Reconcile &amp; QA</text>
+      <line x1="18" y1="68" x2="132" y2="68" stroke="#272727"/>
+      <text x="18" y="88" fill="#D1D1D6" font-size="11.5">EvidenceStore</text>
+      <text x="18" y="106" fill="#8E8E93" font-size="11">Totals check</text>
+      <text x="18" y="122" fill="#8E8E93" font-size="11">Outcome gate</text>
+    </g>
+
+    <!-- Node 6: Delivery -->
+    <g transform="translate(1228, 218)">
+      <rect width="128" height="104" rx="14" fill="#1F1F1F" stroke="#46926B"/>
+      <text x="16" y="28" fill="#86C3A3" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace">DELIVERY</text>
+      <text x="16" y="52" fill="#F7F7F8" font-size="15" font-weight="600">Trust Trace</text>
+      <line x1="16" y1="64" x2="112" y2="64" stroke="#272727"/>
+      <text x="16" y="82" fill="#D1D1D6" font-size="11">Citations [1][2]</text>
+      <text x="16" y="96" fill="#8E8E93" font-size="11">JSON · HTML</text>
+    </g>
+
+    <!-- Bounded Repair Feedback Loop -->
+    <use href="#repairArc" fill="none" stroke="#666666" stroke-width="1.5" stroke-dasharray="6 6" marker-end="url(#mutedArrow)"/>
+    <rect x="706" y="394" width="188" height="26" rx="13" fill="#1F1F1F" stroke="#313131"/>
+    <text x="800" y="411" text-anchor="middle" fill="#AEAEB2" font-size="10.5" font-family="ui-monospace, SFMono-Regular, monospace">BOUNDED REPAIR &amp; REVALIDATION</text>
+
+    <!-- Domain Memory Pill -->
+    <g transform="translate(216, 434)">
+      <rect width="262" height="48" rx="10" fill="#1F1F1F" stroke="#272727"/>
+      <text x="18" y="21" fill="#D1D1D6" font-size="12" font-weight="500">Domain-isolated persistence</text>
+      <text x="18" y="37" fill="#8E8E93" font-size="10.5" font-family="ui-monospace, SFMono-Regular, monospace">versioned snapshots · execution journal · sessions</text>
+    </g>
+
+    <!-- Footer Bar -->
+    <line x1="56" y1="500" x2="1344" y2="500" stroke="#272727"/>
+    <text x="56" y="521" fill="#666666" font-size="10.5" font-family="ui-monospace, SFMono-Regular, monospace" letter-spacing="0.8">EVERY RUN PERSISTS TYPED ARTIFACTS, POLICY DECISIONS, AND DETERMINISTIC TERMINAL STATUS</text>
+    <text x="1344" y="521" text-anchor="end" fill="#8E8E93" font-size="10.5" font-family="ui-monospace, SFMono-Regular, monospace">QUERYFORGE ARCHITECTURE</text>
   </g>
-  <rect x=".75" y=".75" width="1398.5" height="568.5" rx="23.25" fill="none" stroke="#93C5FD" stroke-opacity=".14" stroke-width="1.5"/>
+  <rect x="0.75" y="0.75" width="1398.5" height="538.5" rx="23.25" fill="none" stroke="#313131" stroke-width="1.5"/>
 </svg>

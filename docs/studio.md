@@ -28,8 +28,19 @@ Geist text and Geist Mono code fonts are bundled with the application.
 - Semantic Studio searches entities and metrics. The relationship graph fits its
   available width and supports zoom and fit controls. The bundled sample model
   is read only; author model changes in YAML or review uploaded data in the wizard.
-- Ask & Analyze offers chart and table views, with SQL and Trust Trace beside the
-  result on wide desktop windows. Loading placeholders do not assert progress.
+- Ask & Analyze offers chart, column-role summary, and table views (with `⌘Enter`
+  submission and one-click SQL / CSV copy), alongside SQL and Trust Trace on wide
+  desktop windows. Each answer explicitly distinguishes business-semantic
+  verification (`Semantic verified` / `Reconciled diagnosis`) from unbound
+  policy-checked queries (`Policy checked · Unbound SQL`). Monthly change
+  diagnosis responses render a reconciled comparison card (baseline, current,
+  signed delta, premise-direction check, coverage, anomaly state, and numbered
+  citations linked to expandable evidence payloads and Trust Trace source IDs);
+  incomplete, duplicate, or dangling evidence fails closed as `blocked`. Bar
+  charts plot an unambiguous non-negative numeric measure—or let the analyst
+  switch among multiple returned numeric measures while keeping categorical
+  labels clean—and fall back to the column-role summary and table when no bar
+  series applies. Loading placeholders do not assert progress.
 - Run History searches questions and run IDs, filters by status, and exports the
   active domain's history as JSON.
 

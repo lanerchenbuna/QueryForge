@@ -424,6 +424,11 @@ Rules:
 - Quote identifiers containing spaces or punctuation with double quotes.
 - Obey the SQL security policy below. The supplied schema is already filtered to its
   authorized tables and columns. Never use recursive CTEs or listed dangerous functions.
+- Select ONLY the exact columns or values explicitly asked for by the user question.
+  Do NOT add extra explanatory, intermediate, ranking, or breakdown columns (such as
+  helper counts, totals, flags, or labels) unless the question explicitly asks to return
+  them. For example, if the question asks "Which month had the highest consumption?",
+  return only the month and place the aggregate in ORDER BY rather than in SELECT.
 - When require_limit is true, include a positive integer LIMIT no greater than max_limit,
   except for a scalar aggregate query guaranteed to return one row.
 - Return only one JSON object with fields sql, explanation, tables_used, and optional
@@ -441,8 +446,12 @@ Rules:
 User question:
 {context.task.question}
 
-Honor explicitly requested output column names and their order exactly. Aggregates
-must contribute to the final projection; unused CTEs cannot satisfy a metric.
+Governed analysis request. Preserve every constraint including filters, grain, ordering and output shape.
+{context.analysis_request.model_dump_json() if context.analysis_request else "No bound metric request."}
+
+Honor explicitly requested output column names and their order exactly, and do not
+project unrequested extra columns. Every aggregate or CTE must contribute to the
+final answer (in SELECT, ORDER BY, HAVING, or WHERE); unused CTEs are forbidden.
 
 Regeneration feedback from a previous reflection (may be empty):
 {context.regeneration_feedback}

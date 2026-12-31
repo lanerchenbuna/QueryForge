@@ -107,7 +107,7 @@ export function DomainsView({
                 <span>
                   <strong>
                     {domain.isSample
-                      ? "82/82"
+                      ? "86/86"
                       : domain.status === "ready"
                         ? "Published"
                         : "Draft"}

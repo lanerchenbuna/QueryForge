@@ -12,6 +12,7 @@ import {
   streamRunStatus,
   type StreamRunState,
 } from "../lib/run-stream";
+import { expectsDiagnosis, readDiagnosis } from "../lib/change-diagnosis";
 import type { DataDomain, QueryResult } from "./types";
 
 /**
@@ -26,6 +27,9 @@ export function normalizeQueryResult(
   payload: Record<string, unknown>,
 ): QueryResult {
   const status = normalizeRunStatus(payload.status);
+  if (status === "success" && expectsDiagnosis(payload) && !readDiagnosis(payload)) {
+    return liveFailureResult("blocked", "The returned diagnosis has incomplete or unresolved evidence.", payload);
+  }
   const explanation = String(payload.explanation ?? payload.message ?? "").trim();
   const detail = extractRunDetail(payload);
   const planText = extractRunText(payload);
@@ -172,12 +176,12 @@ export function streamQueryResult(state: StreamRunState): QueryResult {
     status,
     runId: terminal?.runId || state.runId || "qf_live",
     explanation: failed
-      ? terminal?.message ||
-        base?.explanation ||
+      ? (base && isFailureStatus(base.status) && base.explanation) ||
+        terminal?.message ||
         "The streamed run produced no result table. No demo rows were substituted."
       : base?.explanation || "Live stream returned a governed result.",
     planText: base?.planText ?? "",
-    detail: failed ? detail || base?.detail || "" : detail,
+    detail: failed ? base?.detail || detail || "" : detail,
     sql: failed ? "" : base?.sql ?? "",
     columns: failed ? [] : base?.columns ?? [],
     rows: failed ? [] : base?.rows ?? [],

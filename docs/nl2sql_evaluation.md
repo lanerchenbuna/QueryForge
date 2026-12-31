@@ -166,6 +166,29 @@ LOG_LEVEL=CRITICAL .venv/bin/python -B scripts/benchmark_agent.py \
 Tier 1 passing does not measure model accuracy. Runnable end-to-end examples are
 in [demo/README.md](demo/README.md).
 
+### Reference SQL replay, 2026-12-30
+
+The [project review](reviews/project_review_2026-12-30.md) records the inputs, per-case
+checks and reproduction commands for a comparison against `f95da20`. At audit
+time (`98a86ca47362`, Python 3.12.11, SQLite 3.50.4, SQLGlot 28.10.1), the
+working tree passed the default 23/23 offline tasks while `live_tasks_v3`
+passed 22/23 (one natural `NULL` filter blocked) and the 84 single-turn gold
+queries returned 62 exact matches, with `--gold 2` yielding 16 blocks and six
+incorrect results marked verified on the monthly ad revenue template.
+
+After tightening date-range merging, natural slice/NULL/calendar-month binding
+and unresolved-qualifier clarification (`35db2991e4c1`), `live_tasks_v3` passes
+23/23 (`--parallel-candidates 1 --skill-mode auto`), and both `--gold 1` and
+`--gold 2` return 70 exact matches (62 `not_run` plus 8 `passed` subscription
+plan queries), 0 wrong-and-verified results, and 14 fail-closed blocks (60
+distinct matched, 10 distinct blocked). This replay isolates the governance and
+compiled-candidate path without measuring real LLM SQL generation accuracy.
+
+```bash
+LOG_LEVEL=CRITICAL .venv/bin/python -B -m docs.demo.replay_project_review --gold 1
+LOG_LEVEL=CRITICAL .venv/bin/python -B -m docs.demo.replay_project_review --gold 2
+```
+
 ## Task Result and Source Contracts
 
 Agent tasks and NL2SQL cases share an explicit `result_contract`:

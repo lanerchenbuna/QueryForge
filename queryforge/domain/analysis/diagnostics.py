@@ -82,3 +82,110 @@ def reconcile_buckets(dataset: dict[str, Any], totals: dict[str, Any], metric: s
             "residual_baseline": baseline - total_values[baseline_period],
             "expected_total_delta": total_values[current_period] - total_values[baseline_period],
             "empty_buckets": empty_buckets}
+
+
+def leading_changes(items):
+    """Keep the largest movements in both directions, including zero-net cases."""
+    leaders = {}
+    for item in items:
+        side = item["direction"]
+        if side != "flat" and (side not in leaders or abs(item["delta"]) > abs(leaders[side]["delta"])):
+            leaders[side] = item
+    return leaders
+
+
+def explain_change(request, diagnosis, ids_for):
+    """Derive auditable findings from the compared pair and reconciled groups."""
+    metric = request.metric_ids[0]
+    change = request.diagnosis
+    pair = diagnosis["comparison"]
+    parts = diagnosis["contributions"][metric]
+    scan = diagnosis["anomalies"][metric]
+    if not scan or not pair or not parts.get("residual_explained"):
+        raise ValueError("Incomplete diagnostic evidence")
+    expected = change.baseline_range[0][:7] + " -> " + request.time_range[:7]
+    if (pair.get("label") != expected
+            or not numbers_close(pair["current"], parts["independent_current"])
+            or not numbers_close(pair["baseline"], parts["independent_baseline"])
+            or not numbers_close(pair["delta"], parts["total_delta"])):
+        raise ValueError("Comparison disagrees with independent totals")
+    delta = pair["delta"]
+    direction = "decrease" if delta < 0 else "increase" if delta > 0 else "flat"
+    confirmed = None if change.expected_direction == "unknown" else change.expected_direction == direction
+    findings, next_steps = [], []
+
+    def add(kind, statement, fields, sources):
+        ids = ids_for(sources)
+        if not ids:
+            raise ValueError("Missing diagnostic evidence")
+        findings.append(dict(kind=kind, statement=statement, numbers=fields, evidence_ids=ids))
+
+    prefix = "基于已观测数据，" if diagnosis["period_completeness"] != "complete" else ""
+    label = {"increase": "上升", "decrease": "下降", "flat": "持平"}[direction]
+    definition = request.metric_definitions[metric]
+    filters = [*definition["default_filters"], *(f["expression"] for f in request.filters)]
+    scope = "，筛选 " + "、".join(filters) if filters else ""
+    sentence = (
+        f"{prefix}{metric} 按 {definition['expression']} 计算{scope}。"
+        f"本期 {request.time_range.replace('..', ' 至 ')} 为 {pair['current']:,.2f}，"
+        f"基期 {' 至 '.join(change.baseline_range)} 为 {pair['baseline']:,.2f}，"
+        f"实际{label}"
+    )
+    if delta:
+        sentence += f" {abs(delta):,.2f}"
+    numbers = {key: pair[key] for key in ("current", "baseline", "delta")}
+    if pair["percent_change"] is not None:
+        numbers["percent_change"] = pair["percent_change"]
+        sentence += f"（{pair['percent_change']:+.2f}%）"
+    else:
+        sentence += "，基期为零，变化率无定义"
+    if confirmed is False:
+        sentence += "，与提问中的变化方向不符"
+    add("comparison", sentence + "。", numbers, ["metric_resolution", "period_comparison", "metric_totals"])
+
+    dimension = "、".join(request.dimensions[1:])
+    for side in (["increase", "decrease"] if delta > 0 else ["decrease", "increase"]):
+        item = parts["leaders"].get(side)
+        if not item:
+            continue
+        key = "、".join("未标注" if v is None else str(v) for v in json.loads(item["category"]))
+        action = "减少" if side == "decrease" else "增加"
+        offset = "，抵消了部分变化" if item["offsetting"] else ""
+        fields = {f"leaders.{side}.{k}": item[k] for k in ("current", "baseline", "delta")}
+        add("driver", f"按 {dimension} 拆解，{key} {action} {abs(item['delta']):,.2f}{offset}。",
+            fields, ["contribution"])
+        if not next_steps:
+            next_steps.append({
+                "question": f"保持相同口径和两期范围，逐日核对 {dimension} 中 {key} 的变化，差额集中在哪些日期？",
+                "reason": f"该组是{action}金额最大的分组。",
+                "dimensions": dict(zip(request.dimensions[1:], json.loads(item["category"]))),
+                "evidence_ids": ids_for(["contribution", "period_comparison"]),
+                "evidence_field": f"leaders.{side}.delta",
+            })
+    add("reconciliation", "两期分组金额均与独立总量对账通过。贡献拆解只说明差额分布，无法证明业务因果。",
+        {k: parts[k] for k in ("residual_current", "residual_baseline", "residual")},
+        ["contribution", "metric_totals", "metric_value"])
+
+    point = next((p for p in scan.get("points", []) if p["period"] == request.time_range[:7]), None)
+    flagged = point["is_anomaly"] if point and scan["state"] in {"ok", "constant_series"} else None
+    if flagged is None:
+        message = "可比历史不足，无法判断本期是否异常。"
+        suggestion = "补充相同统计口径的历史月份后，重新检查本期是否异常。"
+    elif flagged:
+        message = "本期触发历史偏差阈值。"
+        suggestion = "逐日核查本期数据入库完整性，是否存在延迟或重复记录？"
+    else:
+        message = "本期未触发历史偏差阈值。"
+        suggestion = "逐月复查同一分组，变化是否持续？"
+    add("anomaly", message, {"observed_n": scan["observed_n"]}, ["anomaly", "metric_totals"])
+    next_steps.append(dict(question=suggestion, reason=message, evidence_ids=ids_for(["anomaly"]),
+                           evidence_field="state"))
+    for step in next_steps:
+        add("next_step", "建议" + step["question"], {}, ["anomaly"] if step["evidence_field"] == "state"
+            else ["contribution", "period_comparison"])
+    return dict(
+        metric=metric, definition=definition, dimensions=request.dimensions[1:],
+        current_range=request.time_range, baseline_range=change.baseline_range,
+        observed_direction=direction, premise_confirmed=confirmed, current_is_anomaly=flagged,
+        next_steps=next_steps, findings=findings, summary="".join(f["statement"] for f in findings),
+    )

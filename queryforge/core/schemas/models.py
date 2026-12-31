@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from queryforge.domain.analysis import AnalysisRequest
 from queryforge.domain.semantic import (
     MetricMatch,
     ResolvedJoinPath,
@@ -143,6 +144,7 @@ class DateContext(BaseModel):
     reference_date: str
     source: Literal["none", "rule", "llm", "llm_fallback_failed"] = "none"
     ranges: list[DateRange] = Field(default_factory=list)
+    comparison_ranges: list[DateRange] = Field(default_factory=list, exclude=True)
     note: str = "All start_date and end_date values are inclusive calendar dates."
 
 
@@ -331,6 +333,7 @@ class Context(BaseModel):
     ] = "disabled"
     semantic_model: SemanticModelContext | None = None
     subject_selection: SubjectSelection | None = None
+    analysis_request: AnalysisRequest | None = None
     metric_matches: list[MetricMatch] = Field(default_factory=list)
     metric_requested_dimensions: list[str] = Field(default_factory=list)
     metric_join_paths: list[ResolvedJoinPath] = Field(default_factory=list)

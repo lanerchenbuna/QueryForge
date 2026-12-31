@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import Any, Callable
 
 from queryforge.workflow.node.base import Node
+from queryforge.domain.semantic.query_constraints import extract_filters, UnsupportedConstraint
 from queryforge.infrastructure.models.base import BaseModelProvider
 from queryforge.core.schemas.models import Context, DateContext, DateRange, NodeResult
 
@@ -36,8 +37,14 @@ class DateParserNode(Node):
     def execute(self, context: Context) -> NodeResult:
         today = self.today_provider()
         try:
-            ranges, explicit_merge = self.resolve_rules(context.task.question, today)
+            try:
+                intent, _ = extract_filters(context.task.question)
+            except UnsupportedConstraint:
+                # The request binder reports malformed predicates.
+                intent = context.task.question
+            ranges, explicit_merge = self.resolve_rules(intent, today)
         except ValueError as exc:
+            context.task_context["date_error"] = str(exc)
             return self.failure(str(exc))
 
         window = self.window_semantics(
@@ -169,18 +176,18 @@ class DateParserNode(Node):
     def resolve_rules(cls, question: str, today: date) -> tuple[list[DateRange], bool]:
         """Resolve rule-based ranges and report whether explicit dates merged."""
 
-        matches: list[tuple[int, int, DateRange, bool]] = []
+        # Date-like values inside literal filters are not independent windows.
+        question = re.sub(r"'(?:[^']|'')*'", lambda m: " " * len(m.group()), question)
+        matches: list[tuple[int, int, DateRange]] = []
 
         def add(
             match: re.Match[str],
             start: date,
             end: date,
-            *,
-            explicit: bool = False,
         ) -> None:
             if any(
                 match.start() < existing_end and match.end() > existing_start
-                for existing_start, existing_end, _, _ in matches
+                for existing_start, existing_end, _ in matches
             ):
                 return
             matches.append(
@@ -192,19 +199,39 @@ class DateParserNode(Node):
                         start_date=start.isoformat(),
                         end_date=end.isoformat(),
                     ),
-                    explicit,
                 )
             )
 
-        explicit_date = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
-        for match in explicit_date.finditer(question):
+        explicit_date = re.compile(r"(?<!\d)(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?!\d)")
+        chinese_date = re.compile(r"(?<!\d)(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]")
+        for match in [*explicit_date.finditer(question), *chinese_date.finditer(question)]:
             try:
-                resolved = date(*(int(part) for part in match.groups()))
+                resolved = date(*(int(part) for part in match.groups() if part.isdigit()))
             except ValueError as exc:
-                raise ValueError(
-                    f"Invalid explicit date {match.group(0)!r}: {exc}"
-                ) from exc
-            add(match, resolved, resolved, explicit=True)
+                raise ValueError(f"Invalid explicit date {match.group()!r}: {exc}") from exc
+            add(match, resolved, resolved)
+
+        names = "|".join(cls._MONTH_NUMBERS)
+        day_month = re.compile(
+            rf"\b({names})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.I
+        )
+        for match in day_month.finditer(question):
+            resolved = date(int(match[3]), cls._month_number(match[1]), int(match[2]))
+            add(match, resolved, resolved)
+
+        # Allow one shared year in an unambiguous range. Never infer a rollover.
+        for pattern in (
+            rf"\bbetween\s+(?P<first>{names})\s+and\s+(?P<last>{names})\s+(?P<year>\d{{4}})\b",
+            rf"\b(?P<first>{names})\s+(?:through|to|until)\s+(?P<last>{names})\s+(?P<year>\d{{4}})\b",
+            r"(?P<year>\d{4})\s*年\s*(?P<first>\d{1,2})\s*月\s*[至到~—-]\s*(?P<last>\d{1,2})\s*月",
+        ):
+            for match in re.finditer(pattern, question, re.I):
+                year = int(match["year"])
+                first, last = (int(s) if s.isdigit() else cls._month_number(s)
+                               for s in (match["first"], match["last"]))
+                if first > last:
+                    raise ValueError(f"Explicit date range is reversed: {match.group()!r}")
+                add(match, date(year, first, 1), cls._month_range(year, last)[1])
 
         relative_days = (
             re.compile(r"\blast\s+(\d+)\s+days?\b", re.IGNORECASE),
@@ -238,9 +265,9 @@ class DateParserNode(Node):
             (r"\byesterday\b", cls._single_day(today - timedelta(days=1))),
             (r"昨天", cls._single_day(today - timedelta(days=1))),
             (r"\bthis\s+month\b", (today.replace(day=1), today)),
-            (r"本月", (today.replace(day=1), today)),
+            (r"本月|这个月", (today.replace(day=1), today)),
             (r"\blast\s+month\b", cls._previous_month(today)),
-            (r"上月", cls._previous_month(today)),
+            (r"上月|上个月", cls._previous_month(today)),
             (r"\bthis\s+quarter\b", (cls._quarter_start(today), today)),
             (r"本季度", (cls._quarter_start(today), today)),
             (r"\blast\s+quarter\b", cls._previous_quarter(today)),
@@ -259,6 +286,27 @@ class DateParserNode(Node):
         # resolved to the SAME full year twice (the bare-year rule matched "2024"
         # after each month name), so a two-month comparison compiled a duplicated
         # whole-year filter and answered with whole-year totals.
+        quarters = re.compile(
+            r"\bQ(?P<q>\d+)[\s-]*(?P<y>\d{4})\b"
+            r"|\b(?P<year>\d{4})[\s-]*Q(?P<quarter>\d+)\b"
+            r"|(?P<cn_year>\d{4})\s*年\s*第?(?P<cn_q>[一二三四]|\d+)季度"
+            r"|\b(?P<named>first|second|third|fourth) quarter (?:of )?(?P<n_year>\d{4})\b",
+            re.I,
+        )
+        for match in quarters.finditer(question):
+            year = int(match["y"] or match["year"] or match["cn_year"] or match["n_year"])
+            token = (match["q"] or match["quarter"] or match["cn_q"] or match["named"]).lower()
+            names = ["first", "second", "third", "fourth"]
+            if token in names:
+                number = names.index(token) + 1
+            elif token in "一二三四":
+                number = "一二三四".index(token) + 1
+            else:
+                number = int(token)
+            if not 1 <= number <= 4:
+                raise ValueError(f"Invalid quarter in {match.group(0)!r}")
+            add(match, date(year, 3 * number - 2, 1), cls._month_range(year, 3 * number)[1])
+
         month_year_patterns = (
             (
                 re.compile(
@@ -269,17 +317,14 @@ class DateParserNode(Node):
                 ),
                 "named",
             ),
-            (re.compile(r"(?<!\d)((?:19|20)\d{2})-(\d{1,2})(?!\d)"), "iso"),
-            (re.compile(r"((?:19|20)\d{2})年\s*(\d{1,2})月"), "chinese"),
+            (re.compile(r"(?<!\d)((?:19|20)\d{2})[-/](\d{1,2})(?!\d)"), "iso"),
+            (re.compile(r"((?:19|20)\d{2})\s*年\s*(\d{1,2})\s*月"), "chinese"),
         )
         for pattern, shape in month_year_patterns:
             for match in pattern.finditer(question):
                 if shape == "named":
                     month = cls._month_number(match.group(1))
                     year = int(match.group(2))
-                elif shape == "iso":
-                    month = int(match.group(2))
-                    year = int(match.group(1))
                 else:
                     month = int(match.group(2))
                     year = int(match.group(1))
@@ -304,7 +349,7 @@ class DateParserNode(Node):
     def _merge_matches(
         cls,
         question: str,
-        matches: list[tuple[int, int, DateRange, bool]],
+        matches: list[tuple[int, int, DateRange]],
     ) -> tuple[list[DateRange], bool]:
         """Merge overlapping, touching, and explicitly joined ranges.
 
@@ -315,32 +360,21 @@ class DateParserNode(Node):
 
         merged: list[tuple[int, int, DateRange]] = []
         explicit_merge = False
-        for start_span, end_span, current, explicit in matches:
+        for start_span, end_span, current in matches:
             if not merged:
                 merged.append((start_span, end_span, current))
                 continue
             previous_start, previous_end, previous = merged[-1]
             gap = question[previous_end:start_span]
-            both_single_days = (
-                bool(explicit)
-                and _is_single_day(previous)
-                and _is_single_day(current)
+            joined = bool(cls._RANGE_CONNECTOR.fullmatch(gap)) or (
+                bool(cls._BETWEEN_AND.fullmatch(gap))
+                and question[:previous_start].rstrip().lower().endswith(("between", "从", "自"))
             )
-            joined = False
-            if both_single_days:
-                if cls._RANGE_CONNECTOR.match(gap):
-                    joined = True
-                elif cls._BETWEEN_AND.match(gap) and question[:previous_start].rstrip().lower().endswith(
-                    ("between", "从", "自")
-                ):
-                    joined = True
             touching = _touching(previous, current) and _is_joinable_gap(gap)
             if not joined and not touching:
                 merged.append((start_span, end_span, current))
                 continue
-            expression = (
-                question[previous_start:end_span].strip() if joined else previous.expression
-            )
+            expression = question[previous_start:end_span].strip()
             if joined and current.end_date < previous.start_date:
                 raise ValueError(
                     f"Explicit date range is reversed: {expression!r} ends before "
@@ -428,17 +462,8 @@ def _is_joinable_gap(gap: str) -> bool:
     return bool(_JOINABLE_GAP.match(gap))
 
 
-def _is_single_day(value: DateRange) -> bool:
-    return value.start_date == value.end_date
-
-
 def _touching(previous: DateRange, current: DateRange) -> bool:
-    """True when two ranges overlap or share a boundary day."""
-
-    if current.start_date <= previous.end_date:
-        return True
-    try:
-        following = date.fromisoformat(previous.end_date) + timedelta(days=1)
-    except ValueError:
-        return False
-    return following.isoformat() == current.start_date
+    """Check overlap and adjacency in either mention order."""
+    later = max(previous.start_date, current.start_date)
+    earlier = min(previous.end_date, current.end_date)
+    return date.fromisoformat(later) - date.fromisoformat(earlier) <= timedelta(days=1)

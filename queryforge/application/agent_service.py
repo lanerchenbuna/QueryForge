@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import Thread
 from typing import Any, Callable
@@ -48,6 +48,7 @@ from queryforge.core.observability import (
 from queryforge.core.schemas.models import SqlTask
 from queryforge.application.event_stream import WorkflowEventStream
 from queryforge.domain.analysis import AnalysisRequest, apply_patch
+from queryforge.domain.analysis.change import is_change_question
 from queryforge.domain.skills import SkillRegistry
 from queryforge.application.direct_tasks import DirectTaskExecutor
 from queryforge.application.options import AgentOptions
@@ -316,12 +317,14 @@ class AgentService(ResourceService):
         llm_factory: Callable[[Config], BaseModelProvider] = ModelFactory.create,
         skill_registry: SkillRegistry | None = None,
         entry_router: EntryRouterAgent | None = None,
+        today_provider: Callable[[], date] | None = None,
     ) -> None:
         self.config_loader = config_loader
         self.runner_factory = runner_factory
         self.llm_factory = llm_factory
         self.skill_registry = skill_registry or SkillRegistry()
         self.entry_router = entry_router or EntryRouterAgent()
+        self.today_provider = today_provider
         self.direct_tasks = DirectTaskExecutor()
         super().__init__(config_loader, self.skill_registry)
 
@@ -917,6 +920,8 @@ class AgentService(ResourceService):
             "report_max_charts": options.report_max_charts,
             "cancel_check": cancel_check,
         }
+        if self.today_provider:
+            runner_kwargs["today_provider"] = self.today_provider
         runner_kwargs["run_id_factory"] = lambda: run_id
         task = SqlTask(question=question, database_path=str(path))
         if decision.task_type == "troubleshoot_sql":
@@ -943,7 +948,13 @@ class AgentService(ResourceService):
             return runner.run(task)
 
         direct_run = None
-        if decision.task_type == "metadata_query":
+        if (decision.task_type in {"ask_sql", "explain_result", "build_report"}
+                and is_change_question(question) and not plan_only):
+            direct_run = lambda state, orch: self.direct_tasks.change_diagnosis(
+                state, orch, task, config, options, cancel_check=cancel_check,
+                today_provider=self.today_provider,
+            )
+        elif decision.task_type == "metadata_query":
             direct_run = lambda state, orch: self.direct_tasks.metadata(
                 state, orch, task, config, options, run_id
             )

@@ -579,9 +579,9 @@
   box-shadow: var(--shadow);
   color: var(--text-secondary);
   padding: var(--spacing-75) var(--spacing-100);
-  animation: toast-in 180ms var(--motion-curve);
+  animation: toast-in 300ms var(--motion-curve);
 
-  font: var(--caption-5);
+  font: var(--body-6);
 }
 
 .toast span {

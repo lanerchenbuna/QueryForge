@@ -30,7 +30,10 @@ Use the guides below for your next task.
 ## Evaluation
 
 - [Evaluation guide](nl2sql_evaluation.md) — offline checks, model benchmarks and result contracts
+- [Project review, 2026-12-30 (中文)](reviews/project_review_2026-12-30.md) — paired reference SQL replays, diagnostic results, Studio rendering and post-fix verification
+- [Data Agent review (中文)](reviews/data_agent_review.md) — offline counterexamples, replay instructions and proposed improvements
 - [Runnable examples](demo/README.md) — data publication, analysis and recovery without an API key
+- [Engineering scripts index](../scripts/README.md) — semantic builders, benchmark runners and CI gates
 
 ## Development Checks
 

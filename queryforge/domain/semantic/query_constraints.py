@@ -11,6 +11,7 @@ import re
 import sqlglot
 from sqlglot import exp
 
+from queryforge.domain.semantic.request_proof import conjuncts
 from queryforge.domain.semantic.schemas import SemanticMetric, SemanticModel
 
 
@@ -78,8 +79,7 @@ def extract_filters(question: str, *, dialect: str = "sqlite") -> tuple[str, lis
     """Separate explicit filter text from metric/grouping intent.
 
     Quoted values cannot introduce a marker or a trailing grouping instruction.
-    Non-temporal 'for/with' clauses must use literal comparison syntax; an
-    unparsed slice cannot silently turn into an unrestricted total.
+    Informal slices are resolved once the requested metrics are known.
     """
     target_dialect = _normalize_dialect(dialect)
     masked = _mask_literals(question)
@@ -88,25 +88,19 @@ def extract_filters(question: str, *, dialect: str = "sqlite") -> tuple[str, lis
     )
     if marker is None:
         marker = re.search(
-            r"\b(?:for|with)\s+(?=[\w.\"\s]+(?:=|!=|<>|<=|>=|<|>|\bIN\b|\bIS\b|\bBETWEEN\b))",
+            r"\b(?:for|with)\s+(?=[\w.\"]+\s*(?:=|!=|<>|<=|>=|<|>|\bIN\s*\(|\bIS\b|\bBETWEEN\b))",
             masked, re.I,
         )
     if marker is None:
-        informal = re.search(r"\b(?:for|with)\s+", masked, re.I)
-        if informal:
-            tail = question[informal.end():].strip()
-            temporal = re.match(
-                r"(?:\d{4}\b|Q[1-4]\b|(?:the\s+)?(?:last|previous|past|this|next)\s+"
-                r"(?:\d+\s+)?(?:days?|weeks?|months?|quarters?|years?)\b"
-                r"|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
-                r"|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b)",
-                tail, re.I,
-            )
-            if not temporal:
-                raise UnsupportedConstraint("non-temporal for/with clauses require a literal comparison")
         return question, []
     tail = question[marker.end():].strip()
-    boundary = re.search(r"\s+(?:by|grouped\s+by|按)\s*", _mask_literals(tail), re.I)
+    # Start at the single separator immediately before the marker. Greedy
+    # whitespace would consume a masked quoted value such as 'Web' as well.
+    boundary = re.search(
+        r"\s(?:by\b|group(?:ed)?\s+by\b|(?:order|sort)(?:ed)?\s+by\b|"
+        r"(?:top|bottom|limit)\s+\d+|in\s+(?:Q\d+\b|\d{4}\b|[a-z]+\.?\s+\d{4}\b)|按|前\s*\d+)",
+        _mask_literals(tail), re.I,
+    )
     rest = tail[boundary.start():] if boundary else ""
     fragment = tail[:boundary.start()] if boundary else tail
     fragment = fragment.strip().rstrip("?？。")
@@ -177,13 +171,6 @@ def require_filter_predicates(
         if any(name not in ctes for name in metric_ctes):
             raise UnsupportedConstraint("request_incomplete: missing metric aggregation scope")
         scopes = [ctes[name] for name in metric_ctes]
-
-    def conjuncts(node):
-        if isinstance(node, exp.Paren):
-            return conjuncts(node.this)
-        if isinstance(node, exp.And):
-            return conjuncts(node.this) + conjuncts(node.expression)
-        return [node]
 
     for scope in scopes:
         where = scope.args.get("where") if isinstance(scope, exp.Select) else None

@@ -88,6 +88,8 @@ ACTION_PARAM_SCHEMAS: dict[str, dict[str, Any]] = {
             "dimensions": _STRING_LIST,
             "filters": {"type": "array", "items": {"type": "object"}},
             "time_range": _STRING,
+            "order_by": _STRING,
+            "order_direction": {"type": "string", "enum": ["asc", "desc"]},
             "time_grain": _STRING,
             "comparison_baseline": _STRING,
             "result_role": {"type": "string", "enum": ["metric_value", "metric_totals"]},

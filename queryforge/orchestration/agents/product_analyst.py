@@ -303,12 +303,22 @@ class ProductAnalystAgent(RoleAgent):
         ]
         limit_match = self._LIMIT_PATTERN.search(question)
         order = self._order_requirement(question)
+        bound = context.analysis_request
+        if bound is not None:
+            metric_names = list(bound.metric_ids)
+            semantic_metric_matches = [m for m in semantic_metric_matches if m["metric"] in metric_names]
+            dimensions = list(bound.dimensions)
+            filters = [f["expression"] for f in bound.filters]
+            order = f"{bound.order_by} {bound.order_direction}" if bound.order_by else None
         clarifications = self._clarifications(
             question=question,
             metrics=semantic_metric_matches,
             dimensions=dimensions,
             date_context_present=bool(context.date_context and context.date_context.ranges),
         )
+        if bound is not None:
+            for problem in bound.unresolved_questions:
+                clarifications.append({"aspect": problem.split(":")[0], "question": problem, "severity": "high"})
         clarification_reasons = [item["question"] for item in clarifications]
         ambiguities = [item["aspect"] for item in clarifications]
         assumptions = self._assumptions(
@@ -341,7 +351,7 @@ class ProductAnalystAgent(RoleAgent):
         # High-impact ambiguity (ungoverned business definitions, growth without
         # a baseline) is never silently assumed: it blocks business SQL and asks
         # the caller to confirm the definition.
-        high_impact = is_high_impact_ambiguity(
+        high_impact = [] if bound is not None else is_high_impact_ambiguity(
             question,
             AnalysisRequest(metric_ids=list(metric_names), dimensions=list(dimensions)),
         )
@@ -383,6 +393,13 @@ class ProductAnalystAgent(RoleAgent):
             clarifications=clarifications,
             status=artifact_status,
         )
+        if bound is not None:
+            typed = bound.model_copy(update={
+                "assumptions": assumptions, "clarifications": clarifications,
+                "unresolved_questions": list(dict.fromkeys([*bound.unresolved_questions, *ambiguities])),
+                "status": artifact_status,
+            })
+            context.analysis_request = typed
         return self.emit(
             state,
             {
@@ -403,7 +420,7 @@ class ProductAnalystAgent(RoleAgent):
                 ),
                 "time_range": time_range,
                 "ordering": order,
-                "limit": int(limit_match.group(1)) if limit_match else None,
+                "limit": typed.top_n,
                 "grain": ", ".join(dimensions) if dimensions else "query_result",
                 "target_grain": dimensions or ["query_result"],
                 "clarification_needed": bool(clarification_reasons),
@@ -556,7 +573,7 @@ class ProductAnalystAgent(RoleAgent):
         assumptions: list[str] = []
         if metrics:
             assumptions.append(
-                "Use the highest-confidence matched semantic metric unless the user specifies otherwise."
+                "Use the governed definitions of every requested metric."
             )
         if dimensions:
             assumptions.append("Use requested dimensions as the target result grain.")

@@ -1,0 +1,32 @@
+{
+  "features": [
+    {
+      "id": "feat-001",
+      "name": "第一阶段提高答案可信度",
+      "description": "问数和分析使用同一份受治理指标请求，在候选预览和答案交付前核验。",
+      "dependencies": [],
+      "status": "done",
+      "acceptance": [
+        "核对指标表达式、维度和时间粒度、筛选、日期、排序和数量",
+        "未解决的业务歧义进入澄清，无法验证的候选不能交付",
+        "复跑零售样例、离线测试和语义检查"
+      ],
+      "evidence": "progress.md 记录了 14 项新增回归、13 项仓库验收、86 项语义检查、全量离线测试及 Tier-1 复跑结果。"
+    },
+    {
+      "id": "feat-002",
+      "name": "自主变化诊断",
+      "description": "用现有规划器解释月度变化并给出有证据的建议",
+      "dependencies": [
+        "feat-001"
+      ],
+      "status": "done",
+      "acceptance": [
+        "问数和分析均能触发诊断",
+        "独立对账、可比窗口和异常判断",
+        "歧义、缺数据和错误前提不产生虚假归因"
+      ],
+      "evidence": "progress.md 记录了 tests/test_change_diagnosis.py、tests/test_review_semantics.py、Studio 36/36 测试、金标单双候选 0 错误已验证、live_tasks_v3 23/23 及全量 1,142 项离线测试结果。"
+    }
+  ]
+}

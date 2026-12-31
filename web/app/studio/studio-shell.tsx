@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { NAV_ITEMS } from "./sample-catalog";
-import { cn, Icon } from "./shared-ui";
+import { BrandLogo, cn, Icon } from "./shared-ui";
 import type { ConnectionState, DataDomain, View } from "./types";
 
 export function StudioSidebar({
@@ -36,7 +36,7 @@ export function StudioSidebar({
             }}
             aria-label="QueryForge home"
           >
-            QF
+            <BrandLogo size={26} />
           </button>
           <div>
             <div className="brand-name">QueryForge</div>
@@ -119,10 +119,12 @@ export function StudioSidebar({
         </div>
 
         <button className="profile-row" onClick={openSettings}>
-          <span className="profile-avatar">HC</span>
+          <span className="profile-avatar">
+            <BrandLogo size={18} />
+          </span>
           <span>
-            <strong>Workspace admin</strong>
-            <small>Local workspace</small>
+            <strong>Runtime preferences</strong>
+            <small>Local single user</small>
           </span>
           <Icon value="···" />
         </button>
@@ -188,8 +190,8 @@ export function StudioTopbar({
       >
         <Icon value={mobileMenuOpen ? "×" : "☰"} />
       </button>
-      <div className="breadcrumb">
-        <span>Workspace</span>
+      <div className="breadcrumb" aria-label="Current location">
+        <span>{activeDomain.name}</span>
         <b>/</b>
         <strong>
           {NAV_ITEMS.find((item) => item.id === activeView)?.label}

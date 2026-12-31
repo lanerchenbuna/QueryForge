@@ -761,7 +761,7 @@ entities:
     synonyms: [store name, shop name]
   - name: region
     column: region
-    synonyms: [sales region]
+    synonyms: [sales region, 销售地区, 区域]
   - name: city
     column: city
     synonyms: [town]
@@ -825,7 +825,8 @@ entities:
   dimensions:
   - name: sales_channel
     column: sales_channel
-    synonyms: [channel, sales channel]
+    synonyms: [channel, sales channel, 渠道, 销售渠道]
+    filter_values: [Web, App, In-Store]
   - name: order_status
     column: order_status
     synonyms: [status]
@@ -904,7 +905,7 @@ metrics:
   entity: order
   aggregation: sum
   expression: SUM(fact_order.net_amount_usd)
-  synonyms: [net revenue, revenue, net sales, sales]
+  synonyms: [net revenue, revenue, net sales, sales, 净收入, 净营收, 净销售额]
   allowed_dimensions: [order.sales_channel, order.order_status, order.payment_method, store.name,
     store.region, store.city, store.store_format, customer.loyalty_tier, customer.home_region,
     calendar.year, calendar.quarter, calendar.month, calendar.month_number]
@@ -914,7 +915,7 @@ metrics:
   entity: order
   aggregation: count
   expression: COUNT(DISTINCT fact_order.order_id)
-  synonyms: [order count, orders, number of orders]
+  synonyms: [order count, orders, number of orders, 订单量, 订单数]
   allowed_dimensions: [order.sales_channel, order.order_status, order.payment_method, store.name,
     store.region, store.city, store.store_format, customer.loyalty_tier, customer.home_region,
     calendar.year, calendar.quarter, calendar.month, calendar.month_number]
@@ -925,7 +926,7 @@ metrics:
   aggregation: ratio
   expression: CAST(SUM(fact_order.net_amount_usd) AS REAL) / NULLIF(COUNT(DISTINCT fact_order.order_id),
     0)
-  synonyms: [average order value, AOV, average basket]
+  synonyms: [average order value, AOV, average basket, 客单价]
   allowed_dimensions: [order.sales_channel, store.region, store.store_format, customer.loyalty_tier,
     calendar.year, calendar.month]
   time_field: fact_order.order_date_key
@@ -934,7 +935,7 @@ metrics:
   entity: order
   aggregation: sum
   expression: SUM(fact_order.discount_usd)
-  synonyms: [discount amount, discounts, markdown]
+  synonyms: [discount amount, discounts, markdown, 折扣金额]
   allowed_dimensions: [order.sales_channel, order.order_status, store.region, store.store_format,
     calendar.year, calendar.month]
   time_field: fact_order.order_date_key

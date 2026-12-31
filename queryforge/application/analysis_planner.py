@@ -29,25 +29,26 @@ from queryforge.core.config import Config, load_config
 from queryforge.core.observability import (
     SpanRecorder,
     discard_span_recorder,
+    get_span_recorder,
     new_run_id,
     run_logging_context,
     start_span_recorder,
     stable_digest,
 )
-from queryforge.core.schemas.models import DateContext
+from queryforge.core.schemas.models import DateContext, DateRange
+from queryforge.domain.analysis.request import without_baseline
+from queryforge.domain.analysis.change import (
+    bind_change, comparison_windows, is_change_question, normalize_change_baseline,
+)
 from queryforge.domain.analysis import (
     AnalysisRequest,
-    detect_comparison_baseline,
-    detect_time_grain,
-    detect_time_range,
     high_impact_question,
     is_high_impact_ambiguity,
 )
 from queryforge.domain.security import load_sql_policy
-from queryforge.domain.semantic import MetricMatch, SemanticModelContext, SemanticModelLoader
-from queryforge.domain.semantic.query_constraints import (
-    UnsupportedConstraint, bind_filters, extract_filters,
-)
+from queryforge.domain.semantic import SemanticModelContext, SemanticModelLoader
+from queryforge.domain.analysis.binding import bind_request, shared_time_dimension_ref, time_dimension_ref
+from queryforge.domain.semantic.query_constraints import extract_filters
 from queryforge.domain.semantic.sql_validator import QuerySpecCompiler
 from queryforge.infrastructure.db.adapters import open_database as SQLiteConnector
 from queryforge.infrastructure.tools.database_tool import DatabaseTool
@@ -204,10 +205,12 @@ class AnalysisPlannerService:
         max_workers: int = 4,
         registry_factory: Callable[..., Any] | None = None,
         disabled_features: Iterable[str] = (),
+        today_provider: Callable[[], date] | None = None,
     ) -> None:
         if max_replans < 0:
             raise ValueError("max_replans must be zero or greater")
         self.config_loader = config_loader
+        self.today_provider = today_provider or date.today
         self.max_replans = max_replans
         self.max_workers = max_workers
         self.registry_factory = registry_factory or build_default_registry
@@ -265,6 +268,8 @@ class AnalysisPlannerService:
 
         analysis_run_id = run_id or new_run_id()
         started = time.perf_counter()
+        # A conversational run already owns its recorder through SSE delivery.
+        parent = get_span_recorder(analysis_run_id)
         recorder = start_span_recorder(analysis_run_id)
         try:
             # The run context makes a model call performed *inside* a step (a
@@ -296,8 +301,9 @@ class AnalysisPlannerService:
             # Every exit path (including a raised ``PlanViolation``) releases the
             # recorder: an unclosed one would stay in the process registry, which
             # is the same leak the direct-run path had.
-            _close_span_recorder(recorder)
-            discard_span_recorder(analysis_run_id)
+            if recorder is not parent:
+                _close_span_recorder(recorder)
+                discard_span_recorder(analysis_run_id)
 
     def _execute_analysis(
         self,
@@ -376,8 +382,7 @@ class AnalysisPlannerService:
         try:
             tools.tool()
             model_context = self._load_semantic_model(model_path, tools, text)
-            request = self.build_request(text, model_context)
-            date_context = self._date_context(text, request)
+            request, date_context = self._resolved_request(text, model_context)
             if request.is_blocked:
                 return self._clarification_payload(
                     text, request, domain_id=domain_id,
@@ -427,19 +432,6 @@ class AnalysisPlannerService:
                 request.status = "blocked"
                 request.unresolved_questions.append(problem)
                 return self._clarification_payload(text, request, domain_id=domain_id, reason=problem, budget=budget)
-            ungoverned = self._ungoverned_breakdown_terms(intent_text, model_context)
-            if ungoverned:
-                # The question asks for a breakdown the semantic model does not
-                # declare. Answering without it would return a different question's
-                # answer (a total) and call it success, so ask instead.
-                return self._clarification_payload(
-                    text,
-                    request,
-                    domain_id=domain_id,
-                    reason="unsupported_breakdown:" + ",".join(ungoverned),
-                    budget=budget,
-                )
-
             analysis_plan = plan or self.build_plan(
                 text,
                 request,
@@ -479,7 +471,8 @@ class AnalysisPlannerService:
             executor = AnalysisExecutor(
                 registry,
                 budget_manager=budget,
-                max_replans=self.max_replans if max_replans is None else max_replans,
+                analysis_request=request,
+                max_replans=0 if request.diagnosis else (self.max_replans if max_replans is None else max_replans),
                 max_workers=self.max_workers,
                 mode=mode,
                 journal=journal,
@@ -491,6 +484,7 @@ class AnalysisPlannerService:
                     "semantic_version": (
                         str(domain.semantic_version if domain is not None else model_context.model.version)
                         + ":" + stable_digest(json.dumps({"model": model_context.model.model_dump(mode="json"),
+                            "request": request.model_dump(mode="json"),
                             "ranges": [r.model_dump(mode="json") for r in date_context.ranges] if date_context else []}, sort_keys=True))
                     ),
                     "policy_version": (
@@ -567,50 +561,7 @@ class AnalysisPlannerService:
     ) -> AnalysisRequest:
         """Build the typed analysis intent using the public step-04 API."""
 
-        intent_text, filters, unresolved = question, [], []
-        try:
-            intent_text, filters = extract_filters(question)
-        except UnsupportedConstraint as exc:
-            unresolved.append(f"unsupported_filter: {exc}")
-        metric_matches: list[MetricMatch] = (
-            SemanticModelLoader.match_metrics(model_context.model, intent_text)
-            if model_context is not None
-            else []
-        )
-        dimensions = [
-            match.semantic_name
-            for match in (SemanticModelLoader.match_question(model_context.model, intent_text)
-                          if model_context is not None else [])
-            if match.kind == "dimension"
-        ]
-        if model_context is not None and metric_matches and filters:
-            try:
-                filters = bind_filters(model_context.model, [m.metric for m in metric_matches], filters)
-            except UnsupportedConstraint as exc:
-                unresolved.append(f"unsupported_filter: {exc}")
-        grain = detect_time_grain(intent_text)
-        baseline = detect_comparison_baseline(intent_text)
-        if grain is None and baseline:
-            if baseline == "previous_month" or re.search(r"\bmom\b", intent_text, re.I):
-                grain = "monthly"
-            elif baseline == "previous_quarter" or re.search(r"\bqoq\b", intent_text, re.I):
-                grain = "quarterly"
-            elif baseline == "previous_year":
-                grain = "yearly"
-            elif baseline in {"previous_period", "same_period_last_year"}:
-                unresolved.append("unsupported_comparison: specify the calendar grain for this baseline")
-        return AnalysisRequest(
-            intent="analyze",
-            metric_ids=[match.metric.name for match in metric_matches],
-            dimensions=list(dict.fromkeys(dimensions)),
-            filters=[{"expression": f} for f in filters],
-            time_range=detect_time_range(intent_text),
-            time_grain=grain,
-            comparison_baseline=baseline,
-            output="structured_analysis",
-            unresolved_questions=unresolved,
-            status="blocked" if unresolved else "valid",
-        )
+        return self._resolved_request(question, model_context)[0]
 
     def build_plan(
         self,
@@ -652,6 +603,10 @@ class AnalysisPlannerService:
             if step.action == "query_metric":
                 step.inputs["metric_ids"] = list(request.metric_ids)
                 step.inputs["filters"] = list(request.filters)
+                if request.order_by:
+                    step.inputs.update(order_by=request.order_by, order_direction=request.order_direction)
+                    if request.top_n:
+                        step.inputs["limit"] = request.top_n
                 if request.comparison_baseline:
                     step.inputs["comparison_baseline"] = request.comparison_baseline
                 # Every declared join target is verified at execution time.
@@ -713,6 +668,10 @@ class AnalysisPlannerService:
                     "comparison_baseline": request.comparison_baseline,
                     "time_grain": request.time_grain,
                     "time_range": request.time_range,
+                    "order_by": request.order_by,
+                    "order_direction": request.order_direction,
+                    "top_n": request.top_n,
+                    "label_only": request.label_only,
                     "diagnosis": bool(request.comparison_baseline and request.time_grain
                                       and any(ref != time_ref for ref in dimensions)),
                 }
@@ -771,6 +730,8 @@ class AnalysisPlannerService:
         category breakdown must not be discarded in favour of a single series.
         """
         lowered = question.casefold()
+        if request.order_by:
+            return "segment"
         if request.comparison_baseline and time_dimension and any(ref != time_dimension for ref in dimension_refs):
             return "contribution"
         if time_dimension and any(marker in lowered for marker in cls._ANOMALY_MARKERS):
@@ -788,35 +749,7 @@ class AnalysisPlannerService:
             return "segment"
         return "default"
 
-    @staticmethod
-    def _time_dimension_ref(
-        model_context: SemanticModelContext, metric: Any, entity: Any, grain: str | None = None,
-    ) -> str | None:
-        """Resolve the metric's own time field or its governed calendar join."""
-        if entity is None:
-            return None
-        time_field = getattr(metric, "time_field", None)
-        if not time_field or "." not in str(time_field):
-            return None
-        column = str(time_field).partition(".")[2]
-        for dimension in getattr(entity, "dimensions", []):
-            if dimension.column == column:
-                return f"{entity.name}.{dimension.name}"
-        period = {"daily": "date", "weekly": "date", "quarterly": "quarter", "yearly": "year"}.get(grain, "month")
-        for candidate in model_context.model.entities:
-            dimension = next((d for d in candidate.dimensions if d.name == period), None)
-            if dimension is None:
-                continue
-            path = SemanticModelLoader.resolve_join_path(model_context.model, entity.name, candidate.name)
-            if path is None or not path.safe:
-                continue
-            direct = QuerySpecCompiler._direct_time_join(
-                model_context, base_table=entity.table, metric_time_field=metric.time_field,
-                dimension_entity=candidate, join_paths=[path],
-            )
-            if direct is not None:
-                return f"{candidate.name}.{dimension.name}"
-        return None
+    _time_dimension_ref = staticmethod(time_dimension_ref)
 
     @classmethod
     def _analysis_dimension_refs(cls, context, request, question):
@@ -830,24 +763,7 @@ class AnalysisPlannerService:
         time_ref = cls._shared_time_dimension_ref(context, metrics, request.time_grain)
         return list(dict.fromkeys(time_ref if ref in temporal and time_ref else ref for ref in refs))
 
-    @classmethod
-    def _shared_time_dimension_ref(cls, context, metrics, grain):
-        entities = {e.name: e for e in context.model.entities}
-        references = [cls._time_dimension_ref(context, m, entities[m.entity], grain) for m in metrics]
-        if len(set(references)) == 1:
-            return references[0]
-        common = set.intersection(*(set(m.allowed_dimensions) for m in metrics))
-        for reference in sorted(common):
-            entity_name, _, dimension_name = reference.partition(".")
-            target = entities[entity_name]
-            if dimension_name not in {"date", "month", "quarter", "year"}:
-                continue
-            if all(QuerySpecCompiler._direct_time_join(
-                context, base_table=entities[m.entity].table, metric_time_field=m.time_field,
-                dimension_entity=target, join_paths=[SemanticModelLoader.resolve_join_path(context.model, m.entity, target.name)],
-            ) for m in metrics):
-                return reference
-        return None
+    _shared_time_dimension_ref = staticmethod(shared_time_dimension_ref)
 
     def _template_steps(
         self,
@@ -1188,99 +1104,53 @@ class AnalysisPlannerService:
         ]
         return SemanticModelLoader.load_and_validate(model_path, schemas, question)
 
-    #: Words that follow "by" without naming a breakdown dimension.
-    _BREAKDOWN_STOPWORDS: frozenset[str] = frozenset(
-        {
-            "far",
-            "now",
-            "then",
-            "default",
-            "order",
-            "hour",
-            "day",
-            "date",
-            "week",
-            "month",
-            "quarter",
-            "year",
-            "years",
-            "time",
-            "hand",
-            "the",
-            "and",
-        }
-    )
+    def _resolved_request(self, question, model_context) -> tuple[AnalysisRequest, DateContext | None]:
+        """Bind filters and dimensions against the same calendar spans used for execution."""
+        from queryforge.workflow.node.date_parser_node import DateParserNode
 
-    @staticmethod
-    def _date_context(question: str, request: AnalysisRequest) -> Any:
-        """Resolve the question's time window with the workflow's rule parser.
-
-        ``detect_time_range`` only understands relative windows ("last 3 months"),
-        so "watch hours in 2024" used to compile an unfiltered query and report the
-        all-time total as success. The rule parser used on the workflow path already
-        resolves years, quarters and months; reusing it here keeps both paths
-        consistent, and the parsed span also lands on the request for auditability.
-        """
-        try:
-            from queryforge.workflow.node.date_parser_node import DateParserNode
-        except Exception:  # pragma: no cover - planner must not depend on the workflow
-            return None
+        today = self.today_provider()
+        diagnostic = is_change_question(question)
         try:
             intent_text, _ = extract_filters(question)
-            ranges = DateParserNode.parse_rules(intent_text, date.today())
-        except Exception:  # pragma: no cover - a parser failure never blocks the run
-            return None
+        except ValueError:
+            # Binding retains the original constraint error.
+            intent_text = ""
+        try:
+            if diagnostic:
+                intent_text = without_baseline(normalize_change_baseline(intent_text))
+            ranges = DateParserNode.parse_rules(intent_text, today)
+        except ValueError as exc:
+            request = AnalysisRequest(intent="diagnose" if diagnostic else "analyze", status="blocked")
+            request.unresolved_questions.append(f"unsupported_time_window: {exc}")
+            return request, None
+        expressions = tuple(span.expression for span in ranges)
+        if diagnostic:
+            request = bind_change(question, model_context, date_expressions=expressions)
+        else:
+            request, _ = bind_request(question, model_context, intent="analyze", date_expressions=expressions)
+        if request.is_blocked:
+            return request, None
+        try:
+            extra = []
+            if request.diagnosis:
+                if len(ranges) != 1:
+                    raise ValueError("请指定要解释的一个月份，例如本月或 2024 年 3 月。")
+                metric = next(m for m in model_context.model.metrics if m.name == request.metric_ids[0])
+                start, end = date.fromisoformat(ranges[0].start_date), date.fromisoformat(ranges[0].end_date)
+                extra = [
+                    DateRange(expression="diagnostic comparison", start_date=a, end_date=b)
+                    for a, b in comparison_windows(request, metric, start, end)
+                ]
+        except ValueError as exc:
+            request.status = "blocked"
+            request.unresolved_questions.append(f"unsupported_time_window: {exc}")
+            return request, None
         if not ranges:
-            return None
-        if request.time_range is None:
-            first = ranges[0]
-            request.time_range = f"{first.start_date}..{first.end_date}"
-        return DateContext(
-            reference_date=date.today().isoformat(), source="rule", ranges=list(ranges)
+            return request, None
+        request.time_range = "; ".join(f"{r.start_date}..{r.end_date}" for r in ranges)
+        return request, DateContext(
+            reference_date=today.isoformat(), source="rule", ranges=list(ranges), comparison_ranges=extra
         )
-
-    @classmethod
-    def _ungoverned_breakdown_terms(
-        cls, question: str, model_context: SemanticModelContext
-    ) -> list[str]:
-        """Breakdown terms the semantic model cannot honour ("... by brand_name").
-
-        Only an explicit single-term ``by <term>`` phrase is considered, and only
-        when the term is not governed vocabulary (dimension, metric, entity, table,
-        synonym, time word) — a false clarification would be as bad as a silent
-        wrong answer, so the rule stays narrow.
-        """
-        model = model_context.model
-        vocabulary = {
-            str(name).lower()
-            for name in (
-                *cls._declared_dimension_names(model_context),
-                *(metric.name for metric in model.metrics),
-                *(metric.entity for metric in model.metrics),
-                *(entity.name for entity in model.entities),
-                *(entity.table for entity in model.entities),
-                *(term for metric in model.metrics for term in metric.synonyms),
-                *(term for entity in model.entities for term in entity.synonyms),
-            )
-        }
-        terms: list[str] = []
-        for match in re.finditer(r"\bby\s+([A-Za-z][A-Za-z0-9_]{2,})\b", question):
-            term = match.group(1)
-            lowered = term.lower()
-            if lowered in vocabulary or lowered in cls._BREAKDOWN_STOPWORDS:
-                continue
-            if lowered not in terms:
-                terms.append(lowered)
-        return terms
-
-    @staticmethod
-    def _declared_dimension_names(model_context: SemanticModelContext) -> set[str]:
-        """Every dimension name the semantic model declares, across entities."""
-        return {
-            dimension.name
-            for entity in model_context.model.entities
-            for dimension in entity.dimensions
-        }
 
     @staticmethod
     def _dimension_refs(
@@ -1302,6 +1172,9 @@ class AnalysisPlannerService:
         lowered = question.lower()
         metric_entities = {metric.entity for metric in model.metrics}
         for name in dimension_names:
+            if "." in name:
+                references.append(name)
+                continue
             candidates = [
                 entity
                 for entity in model.entities
@@ -1335,6 +1208,7 @@ class AnalysisPlannerService:
         reason: str,
         budget: BudgetManager,
     ) -> dict[str, Any]:
+        request.status = "blocked"
         plan = AnalysisPlan(
             plan_id=f"plan_{uuid4().hex[:10]}",
             task_id=f"task_{uuid4().hex[:10]}",

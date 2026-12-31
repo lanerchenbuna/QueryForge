@@ -212,7 +212,21 @@ class OrchestratorAgent:
                 status="failed",
                 message="Workflow stopped before completion.",
             )
-            if node_name == "execute_sql" and context is not None:
+            semantic_failure = (
+                context is not None and getattr(context, "analysis_request", None) is not None
+                and node_name in {"retry_limit", "plan_output", "parallel_candidates"}
+                and (context.task_context.get("semantic_validation", {}).get("status") in {"unsupported", "violation"}
+                     or any((item.get("semantic_validation") or {}).get("status") in {"unsupported", "violation"}
+                            for item in (context.candidate_selection or {}).get("evaluations", [])))
+            )
+            if node_name == "date_parser" and context and context.task_context.get("date_error"):
+                reason = "unsupported_time_window: " + context.task_context["date_error"]
+                result = {
+                    "status": "needs_clarification", "run_id": run_id,
+                    "question": context.task.question, "clarification_reasons": [reason],
+                    "analysis_request": {"status": "blocked", "unresolved_questions": [reason]},
+                }
+            elif context is not None and (node_name == "execute_sql" or semantic_failure):
                 self.gates.block(
                     state,
                     phase="execution",

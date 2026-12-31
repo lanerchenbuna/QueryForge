@@ -9,6 +9,19 @@ and does not yet claim semantic-versioning stability.
 
 ### Added
 
+- Bound `AnalysisRequest` governance across conversational `/ask`, `/ask/stream`
+  and planner `/analyze`, including natural slice/exclusion binding via declared
+  `filter_values`, mandatory `NULL` predicates, continuous month-range parsing,
+  and fail-closed clarification for unresolved qualifiers.
+- Autonomous monthly change diagnosis across CLI, REST, SSE and Studio: two-period
+  independent total reconciliation, premise-direction verification, category
+  contribution breakdown, comparable MTD/full-month anomaly checks and linked
+  evidence citations.
+- Cross-dialect read-only database adapters for SQLite, DuckDB and PostgreSQL
+  behind the single `DatabaseTool` policy boundary.
+- Refined QueryForge Studio two-layer design system (light/dark modes), brand
+  emblem, explicit semantic verification tier badges, multi-metric chart switcher,
+  column-role summary view, `⌘Enter` execution and one-click CSV copy.
 - Multi-measure analysis, fact-grain aggregation, ratio components and event-time
   comparison with explicit coverage, units and additivity contracts.
 - Reconciled change diagnostics with independent totals, residuals and evidence.

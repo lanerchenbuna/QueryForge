@@ -6,7 +6,7 @@ import re
 from datetime import date, timedelta
 from typing import Any, Sequence
 
-from queryforge.domain.analysis.diagnostics import reconcile_buckets
+from queryforge.domain.analysis.diagnostics import explain_change, leading_changes, reconcile_buckets
 from queryforge.domain.semantic.periods import (
     baseline_day,
     label_date,
@@ -29,6 +29,7 @@ class _ExecutorDiagnosticsMixin:
     """Step-11 diagnostic value assembly and step-12 answer composition methods."""
 
     # Provided by AnalysisExecutor at runtime:
+    analysis_request: Any
     registry: Any
     evidence_layer: bool
     _execute_tool: Any
@@ -114,6 +115,7 @@ class _ExecutorDiagnosticsMixin:
                 payload.update(
                     {key: value for key, value in reconciliation.items() if key != "buckets"}
                 )
+                payload["leaders"] = leading_changes(payload["contributions"])
                 payload["source_evidence_ids"] = state.evidence_ids_for(
                     ["metric_value", "metric_totals", "period_comparison"]
                 )
@@ -270,6 +272,16 @@ class _ExecutorDiagnosticsMixin:
             ):
                 raise UnsupportedAnalysisError("unverified_anomaly: bounded series")
             series = self._series(dataset)
+            if self.analysis_request and self.analysis_request.diagnosis:
+                # Only contiguous matched monthly observations form the scan.
+                # A year-over-year baseline is not a seventh adjacent month.
+                values = {p["period"]: p for p in series}
+                periods = [self.analysis_request.time_range[:7]]
+                for start, _ in self.analysis_request.diagnosis.history_ranges:
+                    if start[:7] not in values:
+                        break
+                    periods.append(start[:7])
+                series = [values[p] for p in reversed(periods) if p in values]
             if not series:
                 raise DataAbsentError("data_absent: no ordered series to analyse")
             self._require_ordered_time_series(
@@ -610,10 +622,25 @@ class _ExecutorDiagnosticsMixin:
                 actual.get("filters") or []
             ):
                 problems.append("filters")
-            if not set(obligations.get("dimensions") or []).issubset(
-                actual.get("dimensions") or []
+            if obligations.get("dimensions") and (
+                obligations["dimensions"] != actual.get("dimensions")
             ):
                 problems.append("dimensions")
+            spec = actual.get("query_spec") or {}
+            if obligations.get("order_by") and (
+                spec.get("order_by_key") != obligations["order_by"]
+                or spec.get("order_direction") != obligations["order_direction"]
+            ):
+                problems.append("order_by")
+            if not obligations.get("top_n") and (actual.get("truncated") or (
+                spec.get("limit") and len(actual.get("rows") or []) >= spec["limit"]
+            )):
+                problems.append("truncated")
+            if obligations.get("top_n") and (
+                spec.get("limit") != obligations["top_n"] or actual.get("truncated")
+                or len(actual.get("rows") or []) > obligations["top_n"]
+            ):
+                problems.append("top_n")
             baseline = obligations.get("comparison_baseline")
             if (
                 baseline
@@ -699,6 +726,10 @@ class _ExecutorDiagnosticsMixin:
             "limitations": self._limitations(metric_payload, quality),
             "degraded": bool(metric_payload and metric_payload.get("degraded")),
         }
+        if obligations.get("label_only"):
+            width = len(obligations["dimensions"])
+            answer["columns"] = answer["columns"][:width]
+            answer["rows"] = [row[:width] for row in answer["rows"]]
         for kind in ("period_comparison", "contribution", "anomaly"):
             computed = state.evidence_payload(kind) or {}
             parts = list(computed.get("by_metric", {}).values()) or [computed]
@@ -742,15 +773,28 @@ class _ExecutorDiagnosticsMixin:
                     ]
                 ),
             }
-        state.answer = answer
+        autonomous = self.analysis_request and self.analysis_request.diagnosis
+        if autonomous:
+            if not contribution or not self.evidence_layer:
+                raise ToolDenied("request_incomplete: diagnostic evidence", tool="compose_answer")
+            diagnosis = answer["diagnosis"]
+            diagnosis.update(explain_change(self.analysis_request, diagnosis, state.evidence_ids_for))
+            diagnosis["evidence_ids"] = state.evidence_ids_for([
+                "metric_resolution", "data_quality", "metric_value", "metric_totals",
+                "period_comparison", "contribution", "anomaly",
+            ])
         payload: dict[str, Any] = {"answer": answer, "required_evidence": required}
         evidence_layer = (
             self._final_answer(step, state, answer, required)
             if self.evidence_layer
             else None
         )
+        if autonomous and (not evidence_layer or evidence_layer.get("validation_problems")
+                           or (evidence_layer.get("final_answer") or {}).get("status") != "success"):
+            raise ToolDenied("unverified_diagnosis: answer validation failed", tool="compose_answer")
         if evidence_layer is not None:
             payload.update(evidence_layer)
+        state.answer = answer
         return payload
 
     def _final_answer(
@@ -884,6 +928,9 @@ class _ExecutorDiagnosticsMixin:
                 )
             )
 
+        if self.analysis_request and self.analysis_request.diagnosis:
+            findings = [Finding.model_validate(f) for f in answer["diagnosis"]["findings"]]
+
         charts: list[dict[str, Any]] = []
         chart_ids = state.evidence_ids_for(["chart"])
         chart_payload = state.evidence_payload("chart")
@@ -910,6 +957,7 @@ class _ExecutorDiagnosticsMixin:
                 findings,
                 status=status,
                 charts=charts,
+                assumptions=self.analysis_request.assumptions if self.analysis_request else [],
                 limitations=list(answer.get("limitations") or []),
                 gaps=gaps,
                 degraded=bool(answer.get("degraded")),
